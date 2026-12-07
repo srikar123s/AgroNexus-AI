@@ -1,19 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, BookOpen, CalendarDays, Check, ClipboardList, Plus, Sprout } from 'lucide-react'
 import { api } from '../api'
-import './CultivationPlan.css'
+import { formatDate } from '../format'
+import { PageHeading } from './Workspace'
 
 const eventLabels = {
-  stage: 'Growth stage',
-  task: 'Task completed',
-  observation: 'Field observation',
-  intervention: 'Intervention performed',
-  outcome: 'Outcome observed',
-  harvest: 'Harvest',
+  stage: 'Growth stage', task: 'Task completed', observation: 'Field observation',
+  intervention: 'Intervention performed', outcome: 'Outcome observed', harvest: 'Harvest',
   finish: 'Cultivation finished',
-}
-
-function newRequestKey() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 function todayIn(timezone) {
@@ -48,18 +42,21 @@ function DiaryEntry({ plan, onSave, busy }) {
   }
 
   return (
-    <form className="auth-form" onSubmit={submit}>
-      <label>Entry type
-        <select value={kind} onChange={(e) => { setKind(e.target.value); setTarget('') }}>
-          {Object.entries(eventLabels)
-            .filter(([value]) => value !== 'task' && (value !== 'stage' || stages.length) && (value !== 'outcome' || interventions.length))
-            .map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-        </select>
-      </label>
-      <label>Date<input type="date" required min={plan.start_date} max={todayIn(plan.timezone)} value={date} onChange={(e) => setDate(e.target.value)} /></label>
+    <form className="form-stack diary-form" onSubmit={submit}>
+      <h3>Add an entry</h3>
+      <div className="form-grid">
+        <label>Entry type
+          <select value={kind} onChange={(event) => { setKind(event.target.value); setTarget('') }}>
+            {Object.entries(eventLabels)
+              .filter(([value]) => value !== 'task' && (value !== 'stage' || stages.length) && (value !== 'outcome' || interventions.length))
+              .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <label>Date<input type="date" required min={plan.start_date} max={todayIn(plan.timezone)} value={date} onChange={(event) => setDate(event.target.value)} /></label>
+      </div>
       {kind === 'stage' && (
         <label>Observed stage
-          <select required value={target} onChange={(e) => setTarget(e.target.value)}>
+          <select required value={target} onChange={(event) => setTarget(event.target.value)}>
             <option value="">Select a stage</option>
             {stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
           </select>
@@ -67,257 +64,278 @@ function DiaryEntry({ plan, onSave, busy }) {
       )}
       {kind === 'outcome' && (
         <label>Intervention
-          <select required value={target} onChange={(e) => setTarget(e.target.value)}>
+          <select required value={target} onChange={(event) => setTarget(event.target.value)}>
             <option value="">Select the action performed</option>
             {interventions.map((item) => <option key={item.event_id} value={item.event_id}>{item.happened_on} · {item.memo}</option>)}
           </select>
         </label>
       )}
-      <label>What happened?
-        <textarea required={kind !== 'stage'} maxLength={2000} value={memo} onChange={(e) => setMemo(e.target.value)} />
+      <label>{kind === 'finish' ? 'Closing notes' : 'What happened?'}
+        <textarea required={kind !== 'stage'} maxLength={2000} value={memo} onChange={(event) => setMemo(event.target.value)} />
       </label>
-      {kind === 'finish' && <p>Finishing archives this planting and makes the field available for a new one.</p>}
-      <button className="primary-cta" type="submit" disabled={busy}>{kind === 'finish' ? 'Finish cultivation' : 'Save diary entry'}</button>
+      {kind === 'finish' && <p className="notice">Finishing archives this cultivation and makes the field available for a new planting.</p>}
+      <div><button className="btn btn-primary" type="submit" disabled={busy}>
+        {busy ? 'Saving…' : kind === 'finish' ? 'Finish cultivation' : 'Save diary entry'}
+      </button></div>
     </form>
   )
 }
 
-export default function CultivationPlan({ selectedCrop, preferredFieldId, onFarmSetup, onCropSelection }) {
-  const [fields, setFields] = useState(null)
-  const [fieldId, setFieldId] = useState('')
-  const [history, setHistory] = useState([])
+function StartCultivation({ fieldId, selectedCrop, onStart, busy, onCropSelection }) {
+  const [form, setForm] = useState({
+    crop_name: selectedCrop, start_date: '', planting_basis: 'transplanting', timezone: 'Asia/Kolkata',
+  })
+  const update = (event) => setForm({ ...form, [event.target.name]: event.target.value })
+
+  return (
+    <form className="panel form-stack planting-form" onSubmit={(event) => {
+      event.preventDefault()
+      onStart({ field_id: fieldId, ...form })
+    }}>
+      <div className="panel-title"><span className="panel-icon"><Plus size={19} /></span><h2>Start a cultivation</h2></div>
+      <div className="form-grid">
+        <label>Crop<input name="crop_name" required maxLength={100} value={form.crop_name} onChange={update} placeholder="e.g. Tomato" /></label>
+        <label>Planting date<input name="start_date" type="date" required max={todayIn(form.timezone)} value={form.start_date} onChange={update} /></label>
+        <label>Planting basis
+          <select name="planting_basis" value={form.planting_basis} onChange={update}>
+            <option value="transplanting">Field transplanting</option>
+            <option value="sowing">Sowing</option>
+          </select>
+        </label>
+        <label>Timezone<input name="timezone" required maxLength={64} value={form.timezone} onChange={update} /></label>
+      </div>
+      <div className="form-actions">
+        <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? 'Saving planting…' : 'Confirm planting'} <ArrowRight size={17} /></button>
+        <button className="text-button" type="button" onClick={onCropSelection}>Compare crops</button>
+      </div>
+    </form>
+  )
+}
+
+function Tasks({ plan, stages, busy, onSave }) {
+  return (
+    <section className="panel form-stack">
+      <div className="panel-title"><span className="panel-icon"><ClipboardList size={19} /></span><h2>Stage tasks</h2></div>
+      {!plan.tasks.length && <p className="muted">There are no tasks for this cultivation.</p>}
+      {stages.map((stage) => {
+        const items = plan.tasks.filter((task) => task.stage === stage.id)
+        if (!items.length) return null
+        return <div className="task-group" key={stage.id}>
+          <h3>{stage.label}</h3>
+          <ul className="task-list">
+            {items.map((task) => (
+              <li key={task.task_id}>
+                <div><strong>{task.label}</strong>
+                  {task.earliest_date && <small>{formatDate(task.earliest_date)} to {formatDate(task.latest_date)}</small>}
+                </div>
+                {task.completed_on ? <span className="status-tag"><Check size={14} /> {formatDate(task.completed_on)}</span>
+                  : plan.status === 'active' && <button className="btn btn-secondary btn-compact" type="button" disabled={busy}
+                    onClick={() => onSave({ kind: 'task', task_id: task.task_id, happened_on: todayIn(plan.timezone) })}>
+                    Mark done<span className="sr-only">: {task.label}</span>
+                  </button>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      })}
+    </section>
+  )
+}
+
+function Diary({ plan, stages, busy, onSave }) {
+  return (
+    <section className="panel form-stack">
+      <div className="panel-title"><span className="panel-icon"><BookOpen size={19} /></span><h2>Field diary</h2></div>
+      {plan.status === 'active' && <DiaryEntry key={plan.id} plan={plan} busy={busy} onSave={onSave} />}
+      {!plan.events.length && <p className="muted">No diary entries yet.</p>}
+      {plan.events.length > 0 && <ol className="diary-list">
+        {plan.events.map((entry) => (
+          <li key={entry.event_id}>
+            <div><strong>{eventLabels[entry.kind]}</strong><time dateTime={entry.happened_on}>{formatDate(entry.happened_on)}</time></div>
+            {entry.stage && <p>{stages.find((stage) => stage.id === entry.stage)?.label ?? entry.stage}</p>}
+            {entry.task_id && <p>{plan.tasks.find((task) => task.task_id === entry.task_id)?.label}</p>}
+            {entry.related_event_id && <p className="muted">After {plan.events.find((item) => item.event_id === entry.related_event_id)?.memo ?? 'a recorded intervention'}</p>}
+            {entry.memo && <p>{entry.memo}</p>}
+          </li>
+        ))}
+      </ol>}
+    </section>
+  )
+}
+
+function Guidance({ plan }) {
+  return (
+    <section className="panel form-stack">
+      <div className="panel-title"><span className="panel-icon"><Sprout size={19} /></span><h2>Cultivation guidance</h2></div>
+      {plan.guidance ? <>
+        <p className="muted">Reference for {plan.guidance.state}. Use verified field measurements for plot-specific quantities.</p>
+        <div className="guidance-grid">
+          {plan.guidance.sections.map((section) => <article key={section.title}><h3>{section.title}</h3><p>{section.text}</p></article>)}
+        </div>
+        <div className="guidance-sources">
+          <h3>Sources</h3>
+          {plan.guidance.sources.map((source) => <a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.title}</a>)}
+        </div>
+      </> : <p className="muted">A crop-specific plan is unavailable for this crop and region. You can still record field work, observations, and harvests in your diary.</p>}
+    </section>
+  )
+}
+
+const sections = [
+  { id: 'tasks', title: 'Stage tasks', icon: ClipboardList },
+  { id: 'diary', title: 'Field diary', icon: BookOpen },
+  { id: 'guidance', title: 'Guidance', icon: Sprout },
+]
+
+export default function CultivationPlan({ field, selectedCrop, onCultivationStarted, onFarmSetup, onCropSelection }) {
+  const fieldId = field?.field_id
+  const [openingFromCropFinder] = useState(() => Boolean(selectedCrop))
+  const [history, setHistory] = useState(null)
+  const [viewId, setViewId] = useState(null)
   const [plan, setPlan] = useState(null)
-  const [cropName, setCropName] = useState(selectedCrop)
-  const [plantingDate, setPlantingDate] = useState('')
-  const [plantingBasis, setPlantingBasis] = useState('transplanting')
-  const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata')
+  const [section, setSection] = useState('tasks')
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [fieldReady, setFieldReady] = useState(false)
+  const [loading, setLoading] = useState(!!fieldId)
   const [retry, setRetry] = useState(0)
-  const [fieldsRetry, setFieldsRetry] = useState(0)
   const [busy, setBusy] = useState(false)
-  const saving = useRef(false)
+  const [saved, setSaved] = useState('')
   const pending = useRef(null)
+  const writing = useRef(false)
 
   useEffect(() => {
+    if (!fieldId) return
     let current = true
-    api.listOwnedFarms().then((farms) => {
+    api.listCultivations(fieldId).then(async (entries) => {
       if (!current) return
-      const owned = farms.flatMap((farm) => farm.fields.map((field) => ({
-        ...field, label: `${farm.name} / ${field.name}`,
-      })))
-      const preferred = sessionStorage.getItem('agronexus-plan-field') || preferredFieldId
-      const choice = owned.find((field) => field.field_id === preferred) ?? owned.find((field) => field.active) ?? owned[0]
-      setFields(owned)
-      setLoading(!!choice)
-      setFieldId(choice?.field_id ?? '')
+      const remembered = sessionStorage.getItem('agronexus-plan-history')
+      const preferred = !openingFromCropFinder && entries.find(({ id }) => id === remembered)
+      const next = preferred || entries.find((entry) => entry.status === 'active')
+      const loaded = next ? await api.getCultivationPlan(next.id) : null
+      if (!current) return
+      setHistory(entries)
+      setPlan(loaded)
+      setViewId(loaded?.id ?? null)
+      setSection(loaded?.tasks.length ? 'tasks' : 'diary')
     }).catch((err) => {
       if (current) setError(err.message)
+    }).finally(() => {
+      if (current) setLoading(false)
     })
     return () => { current = false }
-  }, [preferredFieldId, fieldsRetry])
+  }, [fieldId, openingFromCropFinder, retry])
 
-  useEffect(() => {
-    let current = true
-    if (!fieldId) return undefined
-    sessionStorage.setItem('agronexus-plan-field', fieldId)
-    Promise.all([api.getActiveCultivation(fieldId), api.listCultivations(fieldId)])
-      .then(async ([active, entries]) => {
-        if (!current) return
-        const viewed = sessionStorage.getItem('agronexus-plan-history')
-        const archived = entries.find((entry) => entry.status === 'finished' && entry.id === viewed)
-        const restored = archived ? await api.getCultivationPlan(archived.id) : active.cultivation
-        if (!current) return
-        setPlan(restored)
-        setHistory(entries)
-        setFieldReady(true)
-      }).catch((err) => { if (current) setError(err.message) })
-      .finally(() => { if (current) setLoading(false) })
-    return () => { current = false }
-  }, [fieldId, retry])
+  function display(updated) {
+    setPlan(updated)
+    setViewId(updated?.id ?? null)
+    if (updated?.status === 'finished') sessionStorage.setItem('agronexus-plan-history', updated.id)
+    else sessionStorage.removeItem('agronexus-plan-history')
+  }
 
-  async function mutate(operation, identity, refreshHistory = false) {
-    if (saving.current) return false
-    saving.current = true
+  async function selectPlan(id) {
+    setError('')
+    setSaved('')
+    if (!id) {
+      display(null)
+      return
+    }
+    setLoading(true)
+    try {
+      const updated = await api.getCultivationPlan(id)
+      display(updated)
+      setSection(updated.tasks.length ? 'tasks' : 'diary')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function mutate(operation, identity, message) {
+    if (writing.current) return false
+    writing.current = true
     setBusy(true)
     setError('')
+    setSaved('')
     const signature = JSON.stringify(identity)
-    if (pending.current?.signature !== signature) pending.current = { signature, key: newRequestKey() }
+    if (pending.current?.signature !== signature) {
+      const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+      pending.current = { signature, key }
+    }
     try {
       const updated = await operation(pending.current.key)
-      setPlan(updated)
       pending.current = null
-      if (updated.status === 'finished') sessionStorage.setItem('agronexus-plan-history', updated.id)
-      else sessionStorage.removeItem('agronexus-plan-history')
-      if (refreshHistory) {
-        setHistory(await api.listCultivations(fieldId))
-      }
-      return true
+      display(updated)
+      const next = { id: updated.id, crop_name: updated.crop_name, start_date: updated.start_date, status: updated.status }
+      setHistory((items) => items.some((item) => item.id === next.id)
+        ? items.map((item) => item.id === next.id ? next : item)
+        : [next, ...items])
+      setSaved(message)
+      return updated
     } catch (err) {
       setError(err.message)
       return false
     } finally {
       setBusy(false)
-      saving.current = false
+      writing.current = false
     }
   }
 
-  function start(event) {
-    event.preventDefault()
-    const data = { field_id: fieldId, crop_name: cropName, start_date: plantingDate, planting_basis: plantingBasis, timezone }
-    return mutate((key) => api.startCultivation(data, key), data, true)
+  async function start(data) {
+    const updated = await mutate((key) => api.startCultivation(data, key), data, 'Planting saved.')
+    if (updated) {
+      setSection(updated.tasks.length ? 'tasks' : 'diary')
+      onCultivationStarted()
+    }
   }
 
   function saveEntry(entry) {
-    return mutate((key) => api.logCultivationEvent(plan.id, entry, key), [plan.id, entry], entry.kind === 'finish')
+    return mutate((key) => api.logCultivationEvent(plan.id, entry, key), [plan.id, entry],
+      entry.kind === 'finish' ? 'Cultivation finished.' : 'Diary updated.')
   }
 
-  function selectPlan(id) {
-    if (!id) {
-      sessionStorage.removeItem('agronexus-plan-history')
-      setPlan(null)
-      return
-    }
-    setPlan(null)
-    setLoading(true)
-    setError('')
-    api.getCultivationPlan(id).then((saved) => {
-      if (saved.status === 'finished') sessionStorage.setItem('agronexus-plan-history', saved.id)
-      else sessionStorage.removeItem('agronexus-plan-history')
-      setPlan(saved)
-    }).catch((err) => setError(err.message)).finally(() => setLoading(false))
-  }
-
-  const field = fields?.find((item) => item.field_id === fieldId)
+  const activeEntry = history?.find((entry) => entry.status === 'active')
   const stages = plan?.guidance?.stages ?? []
-  const observedStage = stages.find((item) => item.id === plan?.stage)
-  const activeEntry = history.find((entry) => entry.status === 'active')
-  // A field read must finish successfully before the form is shown.
-  const canStart = field?.active && fieldReady && !activeEntry && !plan && !loading
+  const stage = stages.find((item) => item.id === plan?.stage)
 
   return (
-    <div className="page-card-container cultivation-plan">
-      <section className="wireframe-card">
-        <h1>Crop management plan</h1>
-        {!fields && !error && <p role="status">Loading your fields…</p>}
-        {error && (
-          <div className="alert-box" role="alert">
-            {error}{' '}
-            <button className="secondary-cta" type="button" disabled={busy || loading} onClick={() => {
-              setError('')
-              if (!fields) setFieldsRetry(fieldsRetry + 1)
-              else { setLoading(true); setFieldReady(false); setPlan(null); setRetry(retry + 1) }
-            }}>Reload</button>
-          </div>
-        )}
-        {fields?.length === 0 && (
-          <p>Save a field in your account before starting a cultivation.{' '}
-            <button type="button" className="secondary-cta" onClick={onFarmSetup}>Set up a field</button>
-          </p>
-        )}
-        {!!fields?.length && (
-          <div className="auth-form">
-            <label>Field
-              <select value={fieldId} disabled={busy || loading} onChange={(e) => {
-                if (e.target.value === fieldId) return
-                setFieldReady(false)
-                setFieldId(e.target.value); setPlan(null); setHistory([]); setError(''); setLoading(true)
-              }}>
-                {fields.map((item) => <option key={item.field_id} value={item.field_id}>{item.label}</option>)}
-              </select>
-            </label>
-            {!!history.length && (
-              <label>Cultivation
-                <select disabled={busy || loading} value={plan?.id ?? ''} onChange={(e) => selectPlan(e.target.value)}>
-                  <option value="" disabled={!!activeEntry}>{activeEntry ? 'Select a cultivation' : 'Start another cultivation'}</option>
-                  {history.map((entry) => <option key={entry.id} value={entry.id}>{entry.crop_name} · {entry.start_date} · {entry.status}</option>)}
-                </select>
-              </label>
-            )}
-          </div>
-        )}
-        {loading && <p role="status">Loading cultivation…</p>}
-        {canStart && (
-          <form className="auth-form" onSubmit={start}>
-            <h2>Start a cultivation</h2>
-            <label>Crop<input required maxLength={100} value={cropName} onChange={(e) => setCropName(e.target.value)} /></label>
-            <label>Planting date<input type="date" required max={todayIn(timezone)} value={plantingDate} onChange={(e) => setPlantingDate(e.target.value)} /></label>
-            <label>Planting basis
-              <select value={plantingBasis} onChange={(e) => setPlantingBasis(e.target.value)}>
-                <option value="transplanting">Field transplanting</option>
-                <option value="sowing">Sowing</option>
-              </select>
-            </label>
-            <label>Timezone<input required maxLength={64} value={timezone} onChange={(e) => setTimezone(e.target.value)} /></label>
-            <div>
-              <button className="primary-cta" type="submit" disabled={busy}>Confirm planting</button>{' '}
-              <button className="secondary-cta" type="button" onClick={onCropSelection}>View crop recommendations</button>
-            </div>
-          </form>
-        )}
-      </section>
-
-      {plan?.field_id === fieldId && (
-        <>
-          <section className="wireframe-card">
-            <h2>{plan.crop_name} · {plan.status === 'active' ? 'Active cultivation' : 'Season closed'}</h2>
-            <p>{plan.planting_basis === 'sowing' ? 'Sown' : 'Transplanted'} {plan.start_date} · {plan.timezone}</p>
-            <p>Observed stage: {observedStage?.label ?? 'Awaiting observation'}</p>
-            {plan.guidance ? (
-              <>
-                <h3>General cultivation guidance</h3>
-                <p>{plan.guidance.state} reference. Plot-specific amounts require verified field measurements.</p>
-                {plan.guidance.sections.map((section) => (
-                  <div key={section.title}><h4>{section.title}</h4><p>{section.text}</p></div>
-                ))}
-                <ul>{plan.guidance.sources.map((source) => (
-                  <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>
-                ))}</ul>
-              </>
-            ) : <p role="status">A crop-specific plan is unavailable for this crop and region. Your planting and diary are saved.</p>}
-          </section>
-          {!!plan.tasks.length && (
-            <section className="wireframe-card">
-              <h3>Stage tasks</h3>
-              {stages.map((stage) => (
-                <div key={stage.id}>
-                  <h4>{stage.label}</h4>
-                  <ul>
-                    {plan.tasks.filter((task) => task.stage === stage.id).map((task) => (
-                      <li key={task.task_id}>
-                        {task.label}{' '}
-                        {task.earliest_date && <small>{task.earliest_date} to {task.latest_date}{' '}</small>}
-                        {task.completed_on ? <small>Completed {task.completed_on}</small> : plan.status === 'active' && (
-                          <button className="secondary-cta" type="button" disabled={busy} onClick={() =>
-                            saveEntry({ kind: 'task', task_id: task.task_id, happened_on: todayIn(plan.timezone) })
-                          }>Mark done</button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </section>
-          )}
-          <section className="wireframe-card">
-            <h3>Field diary</h3>
-            {plan.status === 'active' && <DiaryEntry key={plan.id} plan={plan} onSave={saveEntry} busy={busy} />}
-            {!plan.events.length && <p>No diary entries yet.</p>}
-            <ul>
-              {plan.events.map((event) => (
-                <li key={event.event_id}>
-                  <strong>{eventLabels[event.kind]}</strong> · {event.happened_on}
-                  {event.stage && ` · ${stages.find((item) => item.id === event.stage)?.label ?? event.stage}`}
-                  {event.task_id && ` · ${plan.tasks.find((item) => item.task_id === event.task_id)?.label ?? event.task_id}`}
-                  {event.related_event_id && ` · After: ${plan.events.find((item) => item.event_id === event.related_event_id)?.memo ?? 'recorded intervention'}`}
-                  {event.memo && <p>{event.memo}</p>}
-                </li>
-              ))}
-            </ul>
-          </section>
-        </>
+    <div className="page-stack">
+      <PageHeading title="Cultivation" description={field ? [field.name, field.farm.name].join(' · ') : 'Manage planting, field work, and harvest for a saved field.'} />
+      {!field && <section className="panel form-stack"><h2>Choose a field first</h2><p className="muted">Save a field before you start a cultivation.</p>
+        <div><button className="btn btn-primary" type="button" onClick={onFarmSetup}>Set up a field <ArrowRight size={17} /></button></div>
+      </section>}
+      {error && <div className="notice notice-error" role="alert"><p>{error}</p>{!history && <button className="text-button" type="button" onClick={() => {
+        setError('')
+        setLoading(true)
+        setRetry((value) => value + 1)
+      }}>Retry</button>}</div>}
+      {saved && <p className="notice notice-success" role="status"><Check size={17} /> {saved}</p>}
+      {activeEntry && selectedCrop && activeEntry.crop_name !== selectedCrop && (
+        <p className="notice" role="status">This field has an active {activeEntry.crop_name} cultivation. Choose another field or finish that season before starting {selectedCrop}.</p>
       )}
+      {loading && <p className="panel loading" role="status">Loading cultivation…</p>}
+      {history?.length > 0 && <div className="panel season-picker">
+        <label>Cultivation<select disabled={busy || loading} value={viewId ?? ''} onChange={(event) => selectPlan(event.target.value)}>
+          <option value="" disabled={!!activeEntry}>{activeEntry ? 'Select a cultivation' : 'Start a new cultivation'}</option>
+          {history.map((entry) => <option key={entry.id} value={entry.id}>{entry.crop_name} · {formatDate(entry.start_date)} · {entry.status}</option>)}
+        </select></label>
+      </div>}
+      {history && !loading && field.active && !plan && !activeEntry && <StartCultivation fieldId={fieldId} selectedCrop={selectedCrop} onStart={start} busy={busy} onCropSelection={onCropSelection} />}
+      {history && !loading && !field.active && !plan && <p className="panel muted">This field is inactive.</p>}
+      {plan && !loading && <>
+        <section className="panel season-summary">
+          <span className="panel-icon"><CalendarDays size={23} /></span>
+          <div><h2>{plan.crop_name}</h2><p>{plan.planting_basis === 'sowing' ? 'Sown' : 'Transplanted'} {formatDate(plan.start_date)} · {stage ? stage.label : 'Stage awaiting observation'}</p></div>
+          <span className="status-tag">{plan.status === 'active' ? 'Active season' : 'Season closed'}</span>
+        </section>
+        <div className="section-selector" role="group" aria-label="Cultivation sections">
+          {sections.map(({ id, title, icon: Icon }) => (
+            <button key={id} type="button" aria-pressed={section === id} onClick={() => setSection(id)}><Icon size={17} /> {title}</button>
+          ))}
+        </div>
+        {section === 'tasks' && <Tasks plan={plan} stages={stages} busy={busy} onSave={saveEntry} />}
+        {section === 'diary' && <Diary plan={plan} stages={stages} busy={busy} onSave={saveEntry} />}
+        {section === 'guidance' && <Guidance plan={plan} />}
+      </>}
     </div>
   )
 }

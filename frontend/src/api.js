@@ -1,21 +1,30 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '')
 
 async function request(path, options = {}) {
   const token = localStorage.getItem('agronexus-access-token')
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  })
-  const body = await response.json()
-  if (!response.ok) {
-    const detail = Array.isArray(body.detail)
-      ? body.detail.map((item) => item.msg || item.type || 'Invalid value').join('; ')
-      : body.detail
-    throw new Error(detail || 'Request failed.')
+  let response
+  try {
+    response = await fetch(API_BASE + path, {
+      ...options,
+      headers: {
+        Accept: 'application/json',
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...options.headers,
+      },
+    })
+  } catch {
+    throw new Error('Couldn’t reach AgroNexus. Check your connection and try again.')
+  }
+  const body = await response.json().catch(() => null)
+  if (!response.ok || body === null) {
+    const detail = Array.isArray(body?.detail)
+      ? body.detail.map((item) => item.msg || item.type || 'Invalid value').join('. ')
+      : body?.detail
+    const message = typeof detail === 'string' && detail
+      ? detail
+      : 'AgroNexus could not complete the request. Please try again.'
+    throw Object.assign(new Error(message), { status: response.status })
   }
   return body
 }
