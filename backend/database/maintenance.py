@@ -4,7 +4,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from database.database import connect, initialize_database
+from .database import connect, initialize_database
 
 
 def backup(source: str | Path, destination: str | Path) -> Path:

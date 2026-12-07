@@ -81,6 +81,8 @@ export const api = {
   },
   recommendCrops: (data) =>
     request('/api/evidence/recommend-crops', { method: 'POST', body: JSON.stringify(data) }),
+  recommendFarmerCrops: (data) =>
+    request('/api/crops/recommendations', { method: 'POST', body: JSON.stringify(data) }),
   analyzeDiseaseImage: (data) =>
     request('/api/evidence/image', { method: 'POST', body: JSON.stringify(data) }),
   getScoringConfig: () => request('/api/config/scoring'),

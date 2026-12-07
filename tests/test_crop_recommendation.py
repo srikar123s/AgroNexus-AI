@@ -8,15 +8,22 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.crop_recommendation.catalog import alias_index, catalog, catalog_summary
+from backend.crop_recommendation.dataset_setup import missing_crop_datasets
 from backend.crop_recommendation.india_recommender import nutrient_compatibility, recommend_crops
 from backend.crop_recommendation.local_evidence import district_identity, historical_context, locations, soil_categories
 from backend.database.database import connect, initialize_database
-from backend.main import app
+from backend.main import _india_season, app
 from backend.services import weather
 from scripts.evaluate_crop_history import _train, district_fold
 from scripts.summarize_crop_audits import summarize
 
 
+requires_local_data = pytest.mark.skipif(
+    bool(missing_crop_datasets()), reason="Authorized local crop datasets are required"
+)
+
+
+@requires_local_data
 def test_catalog_keeps_source_entries_and_collapses_reviewed_aliases():
     assert len(catalog()) == len({crop["catalog_entry_id"] for crop in catalog()}) == 79
     assert alias_index()["ricepaddy"] == alias_index()["rice"] == alias_index()["paddy"]
@@ -38,6 +45,7 @@ def test_npk_requires_matching_units_method_and_basis():
     assert ordinal["score"] is None and ordinal["soil_health_card_category"] == "Low"
 
 
+@requires_local_data
 def test_documented_rename_and_boundary_changes_keep_separate_archive_coverage():
     renamed = district_identity("Uttar Pradesh", "Prayagraj", date(2025, 1, 1))
     assert renamed["district_names"] == ["Prayagraj", "Allahabad"]
@@ -59,6 +67,7 @@ def test_village_hierarchy_cannot_escape_state_district_or_block():
     assert soil_categories("Unknown State", "Wayanad", "Achooranam")["status"] == "unavailable"
 
 
+@requires_local_data
 def test_rank_discloses_missing_signals_and_budget_has_separate_effect():
     options = {"state_name": "Kerala", "district_name": "Wayanad", "season": "Kharif"}
     first = recommend_crops(**options, budget=1000, area_hectares=1)
@@ -117,6 +126,7 @@ def test_weather_uses_future_utc_hours_and_validates_grid_time_and_units():
         weather.validate_weather(payload, 11.6, 76.08, now)
 
 
+@requires_local_data
 def test_api_audit_and_offline_weather_states(tmp_path, monkeypatch):
     db_path = tmp_path / "crop.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
@@ -145,6 +155,73 @@ def test_api_audit_and_offline_weather_states(tmp_path, monkeypatch):
     summary = summarize([audit])
     assert summary["requests"] == 1
     assert summary["missing_signal_fraction"]["validated_model"] == 1
+
+
+@requires_local_data
+def test_farmer_crop_endpoint_requires_four_inputs_and_converts_acres(tmp_path, monkeypatch):
+    db_path = tmp_path / "farmer.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+    values = {"state_name": "Kerala", "district_name": "Wayanad", "budget": 0, "area_acres": 2}
+    with TestClient(app) as client:
+        response = client.post("/api/crops/recommendations", json=values)
+        assert response.status_code == 200, response.text
+        crop = response.json()
+        assert crop["inputs"]["farmer_request"] == values
+        assert crop["inputs"]["season_source"] == "agronexus_india_calendar_proxy"
+        assert crop["location"]["village"] is None
+        assert crop["feasibility"]["area_hectares"] == pytest.approx(0.80937128448)
+        assert crop["feasibility"]["budget_inr"] == 0
+        for invalid in ({"area_acres": 0}, {"budget": -1}, {"soil_ph": 6.5}, {"district_name": "  "}):
+            assert client.post("/api/crops/recommendations", json={**values, **invalid}).status_code == 422
+        assert client.post("/api/crops/recommendations", json={k: v for k, v in values.items() if k != "budget"}).status_code == 422
+
+
+def test_clean_checkout_reports_setup_error_without_invoking_ranker(tmp_path, monkeypatch):
+    from crop_recommendation import dataset_setup
+
+    monkeypatch.setattr(dataset_setup, "ROOT", tmp_path)
+    for name in ("CATALOG_PATH", "CLIMATE_PATH", "HISTORY_PATH", "RAW_HISTORY_PATH"):
+        path = getattr(dataset_setup, name)
+        monkeypatch.setattr(dataset_setup, name, tmp_path / "data" / path.name)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'clean.db').as_posix()}")
+
+    def fail_if_called(**_options):
+        pytest.fail("Recommendations must not run when required files are missing")
+
+    monkeypatch.setattr("backend.main.recommend_crops", fail_if_called)
+    values = {"state_name": "Test State", "district_name": "Test District", "budget": 0, "area_acres": 2}
+    with TestClient(app) as client:
+        schema = client.get("/openapi.json").json()["components"]["schemas"]["FarmerCropRequest"]
+        assert set(schema["required"]) == set(schema["properties"]) == set(values)
+        assert schema["additionalProperties"] is False
+        assert client.post("/api/crops/recommendations", json={**values, "soil_ph": 6}).status_code == 422
+        for response in (
+            client.post("/api/crops/recommendations", json=values),
+            client.post("/api/evidence/recommend-crops", json={}),
+            client.get("/api/crop-intelligence"),
+        ):
+            assert response.status_code == 503
+            message = response.json()["detail"]
+            assert "docs/DATASET_REGISTRY.md" in message
+            assert all(getattr(dataset_setup, name).name in message for name in (
+                "CATALOG_PATH", "CLIMATE_PATH", "HISTORY_PATH", "RAW_HISTORY_PATH",
+            ))
+        catalog_response = client.get("/api/crops/catalog")
+        assert catalog_response.status_code == 503
+        assert dataset_setup.CATALOG_PATH.name in catalog_response.json()["detail"]
+        assert dataset_setup.CLIMATE_PATH.name not in catalog_response.json()["detail"]
+
+    # Empty placeholders exercise path availability only.
+    dataset_setup.CATALOG_PATH.parent.mkdir()
+    for path in (dataset_setup.CATALOG_PATH, dataset_setup.CLIMATE_PATH, dataset_setup.RAW_HISTORY_PATH):
+        path.touch()
+    assert dataset_setup.missing_crop_datasets() == []
+
+
+@pytest.mark.parametrize(("month", "season"), [(1, "Rabi"), (2, "Zaid"), (5, "Zaid"), (6, "Kharif"),
+                                                (9, "Kharif"), (10, "Rabi")])
+def test_india_season_uses_existing_agronexus_windows(month, season):
+    assert _india_season(date(2026, month, 1)) == season
 
 
 def test_stale_weather_cannot_reuse_rain_probability(tmp_path, monkeypatch):

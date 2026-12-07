@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .catalog import DATA, NUTRIENTS, alias_index, finite, key
+from .catalog import CATALOG_PATH, DATA, NUTRIENTS, alias_index, finite, key
 
 SOURCE_DIR = Path(__file__).with_name("data")
 PROCESSED = DATA / "processed"
@@ -190,7 +190,11 @@ def history_data():
     frame = frame.drop_duplicates().dropna(subset=["State_Name", "District_Name", "Crop_Year", "Season", "Crop"]).copy()
     frame["_state"] = frame["State_Name"].map(key)
     frame["_district"] = frame["District_Name"].map(key)
-    frame["_crop"] = frame["Crop"].map(key).map(alias_index())
+    frame["_crop"] = (
+        frame["Crop"].map(key).map(alias_index())
+        if not frame.empty and CATALOG_PATH.is_file()
+        else None
+    )
     frame["_season"] = frame["Season"].map(season_key)
     frame["Crop_Year"] = pd.to_numeric(frame["Crop_Year"], errors="coerce")
     frame["Area"] = pd.to_numeric(frame["Area"], errors="coerce")

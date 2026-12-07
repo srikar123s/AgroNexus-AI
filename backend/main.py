@@ -10,15 +10,16 @@ import hashlib
 import secrets
 import time
 from contextlib import asynccontextmanager, closing
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
@@ -35,6 +36,7 @@ from services.adaptive_engine import (
 )
 from services.benchmark import run_benchmark_suite, run_guided_closed_loop_demo
 from crop_recommendation.catalog import catalog, catalog_summary
+from crop_recommendation.dataset_setup import dataset_setup_message, missing_crop_datasets
 from crop_recommendation.india_recommender import OBJECTIVES, recommend_crops
 from crop_recommendation.local_evidence import locations, soil_categories
 from services.seed import seed_database
@@ -208,6 +210,15 @@ class CropRecommendRequest(BaseModel):
     rainfall: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     npk_tests: dict[Literal["N", "P", "K"], NutrientTestInput] = Field(default_factory=dict)
     objective: str = "balanced"
+
+
+class FarmerCropRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    state_name: str = Field(min_length=1, max_length=120)
+    district_name: str = Field(min_length=1, max_length=120)
+    budget: float = Field(ge=0, allow_inf_nan=False)
+    area_acres: float = Field(gt=0, allow_inf_nan=False)
 
 
 class DiseaseImageEvidenceRequest(BaseModel):
@@ -399,18 +410,47 @@ def get_locations(
 
 @app.get("/api/crops/catalog")
 def get_crop_catalog() -> dict[str, Any]:
+    missing = missing_crop_datasets(catalog_only=True)
+    if missing:
+        raise HTTPException(status_code=503, detail=dataset_setup_message(missing))
     return {**catalog_summary(), "crops": catalog(), "objectives": OBJECTIVES}
 
 
-def _crop_response(**options):
+def _crop_response(*, farmer_inputs=None, **options):
     if options.get("objective") not in OBJECTIVES:
         raise HTTPException(status_code=422, detail="Unsupported crop recommendation objective.")
+    missing = missing_crop_datasets()
+    if missing:
+        raise HTTPException(status_code=503, detail=dataset_setup_message(missing))
     result = recommend_crops(**options)
+    if farmer_inputs is not None:
+        result["inputs"]["farmer_request"] = farmer_inputs
+        result["inputs"]["season_source"] = "agronexus_india_calendar_proxy"
     audit_id = str(uuid.uuid4())
     with closing(connect()) as db, db:
         db.execute("INSERT INTO crop_recommendation_audits(audit_id, payload) VALUES (?, ?)",
                    (audit_id, json.dumps({name: value for name, value in result.items() if name != "top_crops"}, allow_nan=False)))
     return {**result, "audit_id": audit_id}
+
+
+def _india_season(day: date) -> str:
+    """Apply the existing AgroNexus national season window for district screening."""
+    if 6 <= day.month <= 9:
+        return "Kharif"
+    return "Rabi" if day.month in (10, 11, 12, 1) else "Zaid"
+
+
+@app.post("/api/crops/recommendations")
+def post_farmer_crop_recommendations(payload: FarmerCropRequest) -> dict[str, Any]:
+    return _crop_response(
+        state_name=payload.state_name,
+        district_name=payload.district_name,
+        budget=payload.budget,
+        area_hectares=payload.area_acres * 0.40468564224,
+        season=_india_season(datetime.now(ZoneInfo("Asia/Kolkata")).date()),
+        objective="balanced",
+        farmer_inputs=payload.model_dump(),
+    )
 
 
 @app.get("/api/crop-intelligence")

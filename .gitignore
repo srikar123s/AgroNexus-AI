@@ -1,7 +1,13 @@
-# Local environment settings
+# Local credentials and configuration
 .env
 .env.*
 !.env.example
+/.aws/
+/.codex/
+*.pem
+*.key
+*.p12
+*.pfx
 
 # SQLite databases and transaction files
 *.db
@@ -23,43 +29,45 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+/htmlcov/
 
-# Raw datasets and weather archives. Keep runtime inputs and small summaries trackable.
-/data/
-/data/soil-nutrient-analysis.csv
-/data/crop_production_history.csv
-/data/raw/
-/data/boundaries/*.GeoJSON
-/data/max_temp/*.GRD
-/data/min_temp/*.GRD
-/data/rainfall/*.nc
+# JavaScript dependencies and local logs
+node_modules/
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
 
-# Large generated dataset exports and audits
-/data/processed/crop_climate_integrated_2000_2015.csv
-/data/processed/crop_records_district_matched.csv
-/data/processed/soil_category_counts_by_location.csv
-/data/processed/soil_category_totals_by_location.csv
-/data/processed/soil_location_nutrient_totals_audit.csv
-/data/processed/soil_total_consistency_audit.csv
-/data/processed/soil_total_consistency_detailed.csv
+# Raw data, runtime datasets and generated exports stay local.
+/data/*
+!/data/README.md
 /backend/crop_recommendation/data/agronexus_village_soil_level_aggregates_v4.csv
+/backend/crop_recommendation/weather_cache/
 
-# Trained model binaries
-/models/*.pt
-/models/*.pth
-/models/*.onnx
-/models/*.safetensors
+# Model artifacts require provenance and a distribution decision.
+/models/*
+!/models/README.md
 
-# Local project files and generated review exports
+# Local archives, private review drafts, and personal editor state
 /.vscode/
+/.idea/
+/.DS_Store
+/archive/
 /unwanted/
 /project-file-inventory.txt
 /AgroNexus_AI_Review_Package.zip
 /AgroNexus_AI_Review_Package_*.zip
-/docs
-/tests/*
-!/tests/test_crop_recommendation.py
-/scripts/
-/docs/
-/reports/
-
+/AgroNexus_AI_Complete_Project_Architecture.docx
+/AgroNexus_AI_Literature_Review_20_Software_Only.docx
+/docs/patent form agronexus.docx
+/docs/project_review/*
+!/docs/project_review/third_pass_reference.py
+!/docs/project_review/third_pass_profile.json
+/reports/final_system_report.md
+/reports/project_audit.md

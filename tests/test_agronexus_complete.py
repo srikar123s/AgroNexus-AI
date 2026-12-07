@@ -1,6 +1,7 @@
 from pathlib import Path
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.database import database as db_mod
@@ -31,6 +32,7 @@ from backend.services.spatial_cnda import (
     vector_from_encoded,
 )
 from backend.crop_recommendation.india_recommender import recommend_crops
+from backend.crop_recommendation.dataset_setup import missing_crop_datasets
 
 
 def _setup_temp_db(tmp_path: Path, monkeypatch) -> tuple[Path, str, str]:
@@ -350,6 +352,7 @@ def test_fastapi_endpoints(tmp_path: Path, monkeypatch):
     assert len(r_ledger.json()["acer_records"]) >= 5
 
 
+@pytest.mark.skipif(bool(missing_crop_datasets()), reason="Authorized local crop datasets are required")
 def test_data_backed_crop_recommender_is_exact_and_budget_independent():
     first = recommend_crops(
         state_name="Andhra Pradesh",
@@ -372,6 +375,7 @@ def test_data_backed_crop_recommender_is_exact_and_budget_independent():
     assert all("limitations" in row and "score_components" in row for row in first["recommendations"])
 
 
+@pytest.mark.skipif(bool(missing_crop_datasets()), reason="Authorized local crop datasets are required")
 def test_data_backed_crop_recommender_discloses_missing_location_evidence():
     result = recommend_crops(
         state_name="State not in dataset",

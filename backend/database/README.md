@@ -5,13 +5,13 @@
 Run from the project root:
 
 ```powershell
-& 'C:\Users\srikar\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' backend\database\database.py
+python -m backend.database.database
 ```
 
-The command creates `backend/database/agronexus.db`, which is ignored by Git and can be recreated from the schema. Schema version 2 includes users, password-reset tokens, weather cache and soil tests. `DATABASE_URL` is environment-configurable; SQLite is the default and PostgreSQL deployments should install `psycopg[binary]` and use the same versioned schema through the deployment migration process.
+The command initializes the ignored SQLite database at `backend/database/agronexus.db` by default. It applies the base schema and the cultivation migration. The schema also stores crop recommendation audits. `DATABASE_URL` accepts a SQLite path. A PostgreSQL deployment requires a repository adapter and a compatible migration process.
 
-For a point-in-time SQLite backup/restore use `database.maintenance.backup` and
-`database.maintenance.restore` (never commit backup files).
+For a point-in-time SQLite backup and restore use `backend.database.maintenance.backup` and
+`backend.database.maintenance.restore`. Keep the backup files locally.
 
 ## Core flow
 

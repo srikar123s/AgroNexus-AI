@@ -3,6 +3,8 @@ import { api } from './api'
 import CultivationPlan from './components/CultivationPlan'
 import './index.css'
 
+const HECTARES_PER_ACRE = 0.40468564224
+
 const SIDEBAR_ITEMS = [
   { id: 'dashboard', icon: '🏠', label: 'Crop Dashboard' },
   { id: 'farm', icon: '🌾', label: '1. Farm Setup' },
@@ -20,29 +22,16 @@ const DEFAULT_FARM = {
   state_name: 'Kerala',
   district_name: 'Wayanad',
   block_name: '',
-  village_name: 'Achooranam',
+  village_name: '',
   soil_type: 'loamy',
   water_source: 'Borewell & Rainfed',
-  area_hectares: 2.5,
+  area_acres: 6,
   budget: 50000,
   season: 'Kharif',
   additional_constraints: 'Labour and hand sprayer available',
   latitude: null,
   longitude: null,
 }
-
-const CROP_OBJECTIVES = [
-  ['balanced', 'Balanced screening'],
-  ['soil_compatibility', 'Soil compatibility'],
-  ['diversification', 'Diversification'],
-  ['short_duration', 'Shorter duration'],
-  ['yield', 'Highest yield'],
-  ['stability', 'Yield stability'],
-  ['profit', 'Profitability'],
-  ['low_water', 'Lower water needs'],
-  ['climate_resilience', 'Climate resilience'],
-  ['budget', 'Budget fit'],
-]
 
 const LEAF_INSPECTION_SAMPLES = [
   {
@@ -216,8 +205,6 @@ export default function App() {
   })
   const [liveWeather, setLiveWeather] = useState(null)
   const [cropIntel, setCropIntel] = useState(null)
-  const [cropObjective, setCropObjective] = useState('balanced')
-  const [soilPh, setSoilPh] = useState('')
   const [cropError, setCropError] = useState('')
   const [selectedCrop, setSelectedCrop] = useState('Tomato')
   const [cropStage, setCropStage] = useState('flowering')
@@ -283,12 +270,9 @@ export default function App() {
     const timer = setTimeout(() => {
       setCropIntel(null)
       setCropError('')
-      api.recommendCrops({
+      api.recommendFarmerCrops({
         state_name: farm.state_name, district_name: farm.district_name,
-        village_name: farm.village_name, block_name: farm.block_name,
-        water_source: farm.water_source, area_hectares: farm.area_hectares,
-        budget: farm.budget, season: farm.season,
-        objective: cropObjective, soil_ph: soilPh === '' ? null : Number(soilPh),
+        budget: farm.budget, area_acres: farm.area_acres,
       })
         .then((res) => { if (current) setCropIntel(res) })
         .catch((err) => { if (current) setCropError(err.message) })
@@ -300,14 +284,8 @@ export default function App() {
     activePage,
     farm.state_name,
     farm.district_name,
-    farm.village_name,
-    farm.block_name,
-    farm.water_source,
-    farm.area_hectares,
+    farm.area_acres,
     farm.budget,
-    farm.season,
-    cropObjective,
-    soilPh,
   ])
 
   // 3. Load ACER Learning History when visiting Outcome/Learning or Benchmark pages
@@ -380,7 +358,7 @@ export default function App() {
     const created = await api.createFarm({
       ...farm,
       field_name: 'Main Field',
-      area_hectares: Number(farm.area_hectares) || 2.0,
+      area_hectares: farm.area_acres === null ? null : farm.area_acres * HECTARES_PER_ACRE,
       budget: farm.budget,
       season: farm.season || 'Kharif',
     })
@@ -396,11 +374,15 @@ export default function App() {
     setError('')
     try {
       const created = await api.createFarm({
-        ...farm,
+        name: `${farm.district_name} farm`,
+        state_name: farm.state_name,
+        district_name: farm.district_name,
+        soil_type: null,
+        water_source: null,
         field_name: 'Main Field',
-        area_hectares: Number(farm.area_hectares) || 2.0,
+        area_hectares: farm.area_acres * HECTARES_PER_ACRE,
         budget: farm.budget,
-        season: farm.season || 'Kharif',
+        season: null,
       })
       const merged = { ...farm, ...created }
       localStorage.setItem('agronexus-v2-farm', JSON.stringify(merged))
@@ -771,7 +753,7 @@ export default function App() {
                   <div>
                     <span className="tag-pill">📊 Active Crop Health Overview</span>
                     <h1>
-                      🍅 {selectedCrop} — {farm.area_hectares} Hectares
+                      🍅 {selectedCrop} — {farm.area_acres} acres
                     </h1>
                   </div>
                   <span className="status-ok-badge">
@@ -783,7 +765,7 @@ export default function App() {
                   <div className="ch-kv-box">
                     <span>Crop Stage</span>
                     <strong>{cropStage.toUpperCase()}</strong>
-                    <small>{farm.season} Season</small>
+                    {cropIntel?.inputs.season && <small>{cropIntel.inputs.season} season</small>}
                   </div>
                   <div className="ch-kv-box">
                     <span>Crop Health</span>
@@ -856,183 +838,43 @@ export default function App() {
             <div className="page-card-container narrow-container">
               <form className="wireframe-card" onSubmit={handleSaveFarmProfile}>
                 <div className="wf-header">
-                  <span className="tag-pill">Module 1 • Base Farm Context</span>
                   <h1>Farm Setup</h1>
-                  <p>
-                    Register your farm location, soil type, cultivated area, season, and budget. Weather, humidity, rainfall, and village soil NPK values are fetched automatically.
-                  </p>
-                </div>
-
-                <div className="wf-field">
-                  <label>Farm Name</label>
-                  <input
-                    name="name"
-                    value={farm.name}
-                    onChange={handleFarmField}
-                    placeholder="Enter your farm name"
-                    required
-                  />
+                  <p>Choose your district and enter your budget and land area. AgroNexus checks the available district evidence automatically.</p>
                 </div>
 
                 <div className="wf-grid-3">
                   <div className="wf-field">
-                    <label>State</label>
-                    <select name="state_name" value={farm.state_name} onChange={handleFarmField}>
+                    <label htmlFor="crop-state">State</label>
+                    <select id="crop-state" name="state_name" value={farm.state_name} onChange={handleFarmField} required>
                       <option value="">Select a state</option>
-                      {(locations.states?.length
-                        ? locations.states
-                        : []
-                      ).map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
+                      {(locations.states.length ? locations.states : [farm.state_name].filter(Boolean)).map((state) => (
+                        <option key={state} value={state}>{state}</option>
                       ))}
                     </select>
                   </div>
 
                   <div className="wf-field">
-                    <label>District</label>
-                    <select
-                      name="district_name"
-                      value={farm.district_name}
-                      onChange={handleFarmField}
-                      required
-                    >
+                    <label htmlFor="crop-district">District</label>
+                    <select id="crop-district" name="district_name" value={farm.district_name} onChange={handleFarmField} required>
                       <option value="">Select a district</option>
                       {(sameState && locations.districts?.length
-                        ? locations.districts
-                        : farm.district_name ? [farm.district_name] : []
-                      ).map((dist) => (
-                        <option key={dist} value={dist}>
-                          {dist}
-                        </option>
+                        ? locations.districts : [farm.district_name].filter(Boolean)).map((district) => (
+                        <option key={district} value={district}>{district}</option>
                       ))}
                     </select>
                   </div>
 
                   <div className="wf-field">
-                    <label htmlFor="farm-block">Block or mandal</label>
-                    <select id="farm-block" name="block_name" value={farm.block_name} onChange={handleFarmField}>
-                      <option value="">{sameDistrict && locations.blocks?.length ? 'Select if known' : 'Block coverage unavailable'}</option>
-                      {sameDistrict && (locations.blocks || []).map((block) => <option key={block} value={block}>{block}</option>)}
-                    </select>
+                    <label htmlFor="crop-budget">Budget (INR)</label>
+                    <input id="crop-budget" name="budget" type="number" min="0" step="0.01"
+                      value={farm.budget ?? ''} onChange={handleFarmField} required />
                   </div>
 
                   <div className="wf-field">
-                    <label>Village</label>
-                    <input
-                      name="village_name"
-                      value={farm.village_name}
-                      onChange={handleFarmField}
-                      list="village-list"
-                      placeholder="Select or type village"
-                    />
-                    <datalist id="village-list">
-                      {sameBlock && (locations.villages || []).map((v) => (
-                        <option key={v} value={v} />
-                      ))}
-                    </datalist>
+                    <label htmlFor="crop-area">Land area (acres)</label>
+                    <input id="crop-area" name="area_acres" type="number" min="0.0001" step="any"
+                      value={farm.area_acres ?? ''} onChange={handleFarmField} required />
                   </div>
-                </div>
-
-                <div className="wf-grid-3">
-                  <div className="wf-field">
-                    <label>Area (Hectares)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.1"
-                      name="area_hectares"
-                      value={farm.area_hectares}
-                      onChange={handleFarmField}
-                      required
-                    />
-                  </div>
-
-                  <div className="wf-field">
-                    <label>Soil Type</label>
-                    <select name="soil_type" value={farm.soil_type} onChange={handleFarmField}>
-                      <option value="loamy">Loamy Soil</option>
-                      <option value="black">Black Soil</option>
-                      <option value="red">Red Soil</option>
-                      <option value="clay">Clay Soil</option>
-                      <option value="sandy">Sandy Soil</option>
-                    </select>
-                  </div>
-
-                  <div className="wf-field">
-                    <label>Budget (₹ INR)</label>
-                    <input
-                      type="number"
-                      step="1000"
-                      min="0"
-                      name="budget"
-                      value={farm.budget}
-                      onChange={handleFarmField}
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="wf-grid-3">
-                  <div className="wf-field">
-                    <label>Growing Season</label>
-                    <select name="season" value={farm.season} onChange={handleFarmField}>
-                      <option value="Kharif">Kharif (Monsoon)</option>
-                      <option value="Rabi">Rabi (Winter)</option>
-                      <option value="Zaid">Zaid (Summer)</option>
-                    </select>
-                  </div>
-
-                  <div className="wf-field">
-                    <label>Available Water Source</label>
-                    <select name="water_source" value={farm.water_source} onChange={handleFarmField}>
-                      <option value="Borewell & Rainfed">Borewell & Rainfed</option>
-                      <option value="Canal Irrigation">Canal Irrigation</option>
-                      <option value="Drip Irrigation Tank">Drip Irrigation Tank</option>
-                      <option value="Open Well">Open Well</option>
-                      <option value="Rainfed Only">Rainfed Only</option>
-                    </select>
-                  </div>
-
-                  <div className="wf-field">
-                    <label>Resources & Constraints</label>
-                    <input
-                      name="additional_constraints"
-                      value={farm.additional_constraints}
-                      onChange={handleFarmField}
-                      placeholder="e.g., Labour and sprayer available"
-                    />
-                  </div>
-                </div>
-
-                <div className="wf-grid-3">
-                  <div className="wf-field">
-                    <label htmlFor="farm-latitude">Field latitude (optional)</label>
-                    <input id="farm-latitude" name="latitude" type="number" min="-90" max="90" step="any"
-                      value={farm.latitude ?? ''} onChange={handleFarmField} required={farm.longitude != null} />
-                  </div>
-                  <div className="wf-field">
-                    <label htmlFor="farm-longitude">Field longitude (optional)</label>
-                    <input id="farm-longitude" name="longitude" type="number" min="-180" max="180" step="any"
-                      value={farm.longitude ?? ''} onChange={handleFarmField} required={farm.latitude != null} />
-                  </div>
-                </div>
-
-                <div className="auto-fetched-strip">
-                  <strong>Soil Health Card context for {farm.village_name || farm.district_name}</strong>
-                  <span>
-                    N <b>{soilDetail('N')}</b> · P <b>{soilDetail('P')}</b> · K{' '}
-                    <b>{soilDetail('K')}</b> · pH <b>{soilDetail('pH')}</b>
-                  </span>
-                  {soilPreview?.note && <small>{soilPreview.note}</small>}
-                  {soilPreview?.village_match === 'ambiguous' && <small>Select a block to identify this village.</small>}
-                  <small>
-                    {freshWeather
-                      ? `${freshWeather.source} · ${freshWeather.provider_status === 'cached' ? 'Cached' : 'Current'} · ${freshWeather.temperature} °C · up to ${Math.round(freshWeather.rain_probability)}% hourly rain probability in the upcoming six-hour window`
-                      : fieldWeather?.stale ? 'Weather data is stale. A current forecast is unavailable.'
-                      : 'Current weather requires valid field coordinates and a provider response.'}
-                  </small>
                 </div>
 
                 <div className="wf-footer-right">
@@ -1054,27 +896,12 @@ export default function App() {
                   <div>
                     <span className="tag-pill">Module 2 • Level-1 Decision (crop_selection)</span>
                     <h1>Crop Recommendation — What Should You Grow?</h1>
-                    <p>{[farm.village_name, farm.district_name, farm.state_name, farm.season].filter(Boolean).join(' · ')}</p>
-                  </div>
-                </div>
-
-                <div className="wf-grid-3">
-                  <div className="wf-field">
-                    <label htmlFor="crop-objective">Recommendation objective</label>
-                    <select id="crop-objective" value={cropObjective} onChange={(e) => setCropObjective(e.target.value)}>
-                      {CROP_OBJECTIVES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                    </select>
-                  </div>
-                  <div className="wf-field">
-                    <label htmlFor="crop-soil-ph">Plot test pH (optional)</label>
-                    <input id="crop-soil-ph" type="number" min="0" max="14" step="0.1"
-                      value={soilPh} onChange={(e) => setSoilPh(e.target.value)} />
+                    <p>{[farm.district_name, farm.state_name, cropIntel?.inputs.season].filter(Boolean).join(' · ')}</p>
                   </div>
                 </div>
 
                 {cropError && <p role="alert">{cropError}</p>}
                 {!cropIntel && !cropError && <p role="status">Checking crop evidence…</p>}
-                {cropIntel?.objective.status === 'fallback' && <p>{cropIntel.objective.reason} Showing balanced screening.</p>}
                 {cropIntel?.status === 'insufficient_evidence' && <p>Insufficient evidence to rank crops. The entries below are catalog references.</p>}
                 {cropIntel && (
                   <div className="auto-fetched-strip">

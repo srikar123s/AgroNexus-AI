@@ -1,0 +1,187 @@
+{
+  "configuration_status": "provisional_offline_only",
+  "validated_parameters": [],
+  "profile_id": "tomato-disease-response-sim-v1",
+  "scope": {
+    "environment": "simulation",
+    "crop": "tomato",
+    "metric": "day7_healthy_leaf_fraction_v1",
+    "grouping": "independent_simulated_trajectory"
+  },
+  "metric": {
+    "unit": "percent",
+    "lower": 0,
+    "upper": 100,
+    "min_followup_seconds": 518400,
+    "max_followup_seconds": 691200
+  },
+  "sources": {
+    "sim_scout": {
+      "reliability": 0.95,
+      "attributes": [
+        "stage",
+        "severity"
+      ],
+      "scope_kind": "field"
+    },
+    "sim_catalog": {
+      "reliability": 1,
+      "attributes": [
+        "protocol"
+      ],
+      "scope_kind": "field"
+    },
+    "sim_weather": {
+      "reliability": 0.9,
+      "attributes": [
+        "rain",
+        "humidity"
+      ],
+      "scope_kind": "zone"
+    }
+  },
+  "quality_tiers": {
+    "checked": 1,
+    "incomplete": 0.5,
+    "invalid": 0
+  },
+  "core": {
+    "stage": {
+      "weight": 0.3,
+      "min_score": 0.5,
+      "max_age": 172800
+    },
+    "severity": {
+      "weight": 0.4,
+      "min_score": 0.5,
+      "max_age": 86400
+    },
+    "protocol": {
+      "weight": 0.3,
+      "min_score": 1,
+      "max_age": 86400
+    }
+  },
+  "core_threshold": 0.65,
+  "optional": {
+    "rain": {
+      "weight": 0.5,
+      "max_age": 43200,
+      "max_distance": 20,
+      "min_context_score": 0.25
+    },
+    "humidity": {
+      "weight": 0.5,
+      "max_age": 86400,
+      "max_distance": 10,
+      "min_context_score": 0.25
+    }
+  },
+  "optional_threshold": 0.4,
+  "optional_min_count": 1,
+  "geometry": {
+    "reference": [
+      "stage",
+      "severity"
+    ],
+    "base_weights": {
+      "stage": 0.3,
+      "severity": 0.4,
+      "rain": 0.15,
+      "humidity": 0.15
+    },
+    "eta": 0.35,
+    "sigma": 0.3,
+    "radius": 0.85,
+    "k": 24,
+    "min_weight": 1.2,
+    "min_groups": 3,
+    "group_cap": 1,
+    "prior_strength": 3,
+    "min_prior_groups": 3
+  },
+  "acquisition": {
+    "budget": 0.2,
+    "max_calls": 2,
+    "deadline_seconds": 30,
+    "cost_coefficient": 0.25,
+    "floor_enter": 0.15,
+    "floor_exit": 0.1
+  },
+  "actions": [
+    {
+      "id": "observe",
+      "version": 1,
+      "path": "basic",
+      "stages": [
+        "vegetative",
+        "flowering",
+        "fruiting"
+      ],
+      "requires": [],
+      "max_severity": 0.6,
+      "action_cost": 0.02,
+      "risk": 0
+    },
+    {
+      "id": "simulated_rain_sensitive_option",
+      "version": 1,
+      "path": "enhanced",
+      "stages": [
+        "vegetative",
+        "flowering",
+        "fruiting"
+      ],
+      "requires": [
+        "rain"
+      ],
+      "max_rain": 0.3,
+      "action_cost": 0.08,
+      "risk": 0.02
+    },
+    {
+      "id": "simulated_humidity_sensitive_option",
+      "version": 1,
+      "path": "enhanced",
+      "stages": [
+        "vegetative",
+        "flowering",
+        "fruiting"
+      ],
+      "requires": [
+        "humidity"
+      ],
+      "max_humidity": 0.85,
+      "action_cost": 0.1,
+      "risk": 0.01
+    }
+  ],
+  "decision": {
+    "reserve": 0.45,
+    "action_cost_coefficient": 0.25,
+    "risk_coefficient": 0.25
+  },
+  "cnda": {
+    "pair": [
+      "rain",
+      "humidity"
+    ],
+    "min_groups": 8,
+    "min_weight": 2,
+    "min_abs_rho": 0.3,
+    "min_variance": 0.0001,
+    "min_coverage": 0.8,
+    "alpha_family": 0.05,
+    "confirmation_comparisons": 1,
+    "max_promotions_per_epoch": 1,
+    "information_gain_margin": 0.01,
+    "policy_gain_margin": 0.01,
+    "outcome_noninferiority_margin": 0.03
+  },
+  "transfer": {
+    "step": 0.05,
+    "epoch_total_variation": 0.1,
+    "lower": 0.05,
+    "upper": 0.95
+  }
+}
