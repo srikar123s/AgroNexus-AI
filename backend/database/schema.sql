@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS weather_cache (
     fetched_at REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS crop_recommendation_audits (
+    audit_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_crop_recommendation_audits_created ON crop_recommendation_audits(created_at);
+
 CREATE TABLE IF NOT EXISTS soil_tests (
     soil_test_id TEXT PRIMARY KEY,
     farm_id TEXT NOT NULL REFERENCES farms(farm_id) ON DELETE CASCADE,
@@ -49,6 +56,7 @@ CREATE TABLE IF NOT EXISTS farms (
     owner_name TEXT,
     state_name TEXT,
     district_name TEXT,
+    block_name TEXT,
     village_name TEXT,
     latitude REAL CHECK (latitude BETWEEN -90 AND 90),
     longitude REAL CHECK (longitude BETWEEN -180 AND 180),

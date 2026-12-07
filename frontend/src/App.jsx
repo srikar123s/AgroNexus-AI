@@ -1,34 +1,25 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
+import CultivationPlan from './components/CultivationPlan'
 import './index.css'
 
 const SIDEBAR_ITEMS = [
-  { id: 'dashboard', icon: '🏠', label: 'Crop Dashboard', step: 0 },
-  { id: 'farm', icon: '🌾', label: '1. Farm Setup', step: 1 },
-  { id: 'crop', icon: '🌱', label: '2. Crop Recommendation', step: 2 },
-  { id: 'analysis', icon: '📅', label: '3. Management Plan', step: 3 },
-  { id: 'monitoring', icon: '📊', label: '4. Crop Monitoring', step: 4 },
-  { id: 'image', icon: '📷', label: '5. Disease Detection', step: 5 },
-  { id: 'recommend', icon: '🧠', label: '6. Action Recommendation', step: 6 },
-  { id: 'feedback', icon: '🔄', label: '7. Results & Learning', step: 7 },
-  { id: 'benchmark', icon: '🧪', label: '8. Performance Review', step: 8 },
-]
-
-const JOURNEY_STEPS = [
-  { step: 1, id: 'farm', label: '① Farm Setup' },
-  { step: 2, id: 'crop', label: '② Crop Recommendation' },
-  { step: 3, id: 'analysis', label: '③ Growing Plan' },
-  { step: 4, id: 'monitoring', label: '④ Monitoring' },
-  { step: 5, id: 'image', label: '⑤ Disease Check' },
-  { step: 6, id: 'recommend', label: '⑥ Action Recommendation' },
-  { step: 7, id: 'feedback', label: '⑦ Results & Learning' },
-  { step: 8, id: 'benchmark', label: '⑧ Performance Review' },
+  { id: 'dashboard', icon: '🏠', label: 'Crop Dashboard' },
+  { id: 'farm', icon: '🌾', label: '1. Farm Setup' },
+  { id: 'crop', icon: '🌱', label: '2. Crop Recommendation' },
+  { id: 'analysis', icon: '📅', label: '3. Management Plan' },
+  { id: 'monitoring', icon: '📊', label: '4. Crop Monitoring' },
+  { id: 'image', icon: '📷', label: '5. Disease Detection' },
+  { id: 'recommend', icon: '🧠', label: '6. Action Recommendation' },
+  { id: 'feedback', icon: '🔄', label: '7. Results & Learning' },
+  { id: 'benchmark', icon: '🧪', label: '8. Performance Review' },
 ]
 
 const DEFAULT_FARM = {
   name: 'Green Valley Tomato Farm',
   state_name: 'Kerala',
   district_name: 'Wayanad',
+  block_name: '',
   village_name: 'Achooranam',
   soil_type: 'loamy',
   water_source: 'Borewell & Rainfed',
@@ -36,9 +27,22 @@ const DEFAULT_FARM = {
   budget: 50000,
   season: 'Kharif',
   additional_constraints: 'Labour and hand sprayer available',
-  latitude: 11.6,
-  longitude: 76.08,
+  latitude: null,
+  longitude: null,
 }
+
+const CROP_OBJECTIVES = [
+  ['balanced', 'Balanced screening'],
+  ['soil_compatibility', 'Soil compatibility'],
+  ['diversification', 'Diversification'],
+  ['short_duration', 'Shorter duration'],
+  ['yield', 'Highest yield'],
+  ['stability', 'Yield stability'],
+  ['profit', 'Profitability'],
+  ['low_water', 'Lower water needs'],
+  ['climate_resilience', 'Climate resilience'],
+  ['budget', 'Budget fit'],
+]
 
 const LEAF_INSPECTION_SAMPLES = [
   {
@@ -75,27 +79,6 @@ const LEAF_INSPECTION_SAMPLES = [
       'Leaves show uniform chlorophyll coloration without fungal lesions or necrotic spots.',
   },
 ]
-
-const DAY_BY_DAY_SMART_CALENDAR = {
-  Tomato: [
-    { days: 'Day 0', phase: 'Land Preparation', action: 'Deep ploughing, raised bed formation, incorporate 10 t/ha FYM + basal SSP & MOP.', monitor: 'Soil pH, sub-surface drainage slope, baseline NPK' },
-    { days: 'Day 1–7', phase: 'Seedling Preparation', action: 'Sow hybrid seeds in pro-trays with Trichoderma viride treatment under net house.', monitor: 'Seed germination (>88%), nursery damping-off' },
-    { days: 'Day 8–20', phase: 'Transplanting & Establishment', action: 'Transplant vigorous seedlings at 60×45 cm spacing; provide light root-zone life irrigation.', monitor: 'Transplant survival %, root-zone moisture (5–10 cm)' },
-    { days: 'Day 21–45', phase: 'Vegetative Stage', action: 'First split Neem-Coated Urea top-dressing, bamboo staking, weeding.', monitor: 'Leaf chlorophyll color, whitefly/thrips vectors, soil moisture' },
-    { days: 'Day 46–70', phase: 'Flowering Stage', action: 'Maintain uniform drip moisture, second N top-dressing, inspect lower canopy.', monitor: 'Air Humidity (>80%), Rain Probability (>40%), Early Blight lesions' },
-    { days: 'Day 71–95', phase: 'Fruiting Stage', action: 'Apply water-soluble Potash (0:0:50), follow the recommended protection if disease is detected.', monitor: 'Fruit borer damage, foliar lesion spread, pre-spray rain forecast' },
-    { days: 'Day 96–120', phase: 'Harvest', action: 'Pick fruits at breaker-to-red stage every 4–5 days during dry morning windows.', monitor: 'Fruit firmness, dry harvest window, post-harvest grading' },
-  ],
-  default: [
-    { days: 'Day 0', phase: 'Land Preparation', action: 'Ploughing, field leveling, incorporate organic manure & basal P/K.', monitor: 'Soil tilth, pH, baseline village NPK' },
-    { days: 'Day 1–10', phase: 'Seed / Nursery Preparation', action: 'Treat certified seed with bio-fungicide and establish nursery or ridge rows.', monitor: 'Germination rate & early seedling vigor' },
-    { days: 'Day 11–25', phase: 'Sowing / Transplanting', action: 'Establish main field stand at recommended spacing with starter irrigation.', monitor: 'Stand establishment % & root-zone moisture' },
-    { days: 'Day 26–55', phase: 'Vegetative Stage', action: 'First split nitrogen top-dressing, weeding, and canopy management.', monitor: 'Vegetative vigor, sucking pests, rainfall leaching risk' },
-    { days: 'Day 56–80', phase: 'Flowering Stage', action: 'Critical moisture management, second nitrogen split, and foliar health scan.', monitor: 'Air humidity, rain probability, foliar fungal symptoms' },
-    { days: 'Day 81–105', phase: 'Fruiting / Grain Filling', action: 'Potash supplementation and targeted protection if stress or disease occurs.', monitor: 'Pod/grain filling, disease severity, weather forecast' },
-    { days: 'Day 106+', phase: 'Harvest', action: 'Harvest at physiological maturity during dry weather window.', monitor: 'Grain/produce moisture & storage hygiene' },
-  ],
-}
 
 function WelcomeScreen({ onLogin, onJoin }) {
   return (
@@ -194,12 +177,22 @@ function getSimpleApproachName(name = '') {
 }
 
 export default function App() {
-  const [activePage, setActivePage] = useState('dashboard')
+  const [activePage, setActivePage] = useState(() => window.location.hash === '#cultivation' ? 'analysis' : 'dashboard')
+  const cultivationOpen = activePage === 'analysis'
+  useEffect(() => {
+    if (activePage === 'analysis') window.history.replaceState(null, '', '#cultivation')
+    else if (window.location.hash === '#cultivation') window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  }, [activePage])
   const [authView, setAuthView] = useState(() => localStorage.getItem('agronexus-access-token') ? 'app' : 'welcome')
   const [authMode, setAuthMode] = useState('login')
   const handleLogout = () => {
     localStorage.removeItem('agronexus-access-token')
     localStorage.removeItem('agronexus-user')
+    localStorage.removeItem('agronexus-v2-farm')
+    sessionStorage.removeItem('agronexus-plan-field')
+    sessionStorage.removeItem('agronexus-plan-history')
+    setIdentity(null)
+    setActivePage('dashboard')
     setAuthView('welcome')
   }
   // Dual View Mode: 'farmer' (simple agronomic explanations) vs 'research' (technical ERP/CNDA/ACER math)
@@ -216,12 +209,16 @@ export default function App() {
 
   // Automatic location, soil dataset & weather API state
   const [locations, setLocations] = useState({
-    states: ['Kerala', 'Tamil Nadu', 'Karnataka', 'Andhra Pradesh', 'Telangana'],
+    states: [],
     districts: ['Wayanad'],
     villages: ['Achooranam'],
     soil_evidence: null,
   })
+  const [liveWeather, setLiveWeather] = useState(null)
   const [cropIntel, setCropIntel] = useState(null)
+  const [cropObjective, setCropObjective] = useState('balanced')
+  const [soilPh, setSoilPh] = useState('')
+  const [cropError, setCropError] = useState('')
   const [selectedCrop, setSelectedCrop] = useState('Tomato')
   const [cropStage, setCropStage] = useState('flowering')
 
@@ -253,44 +250,64 @@ export default function App() {
 
   // 1. Auto-fetch locations, soil dataset values, and weather whenever farm location changes
   useEffect(() => {
+    if (cultivationOpen || authView !== 'app') return
+    let current = true
     api
-      .getLocations(farm.state_name, farm.district_name, farm.village_name)
+      .getLocations(farm.state_name, farm.district_name, farm.village_name, farm.block_name)
       .then((res) => {
-        setLocations(res)
+        if (current) setLocations({
+          ...res,
+          scope: [farm.state_name, farm.district_name, farm.block_name, farm.village_name],
+        })
       })
       .catch(() => {})
-  }, [farm.state_name, farm.district_name, farm.village_name])
+    return () => { current = false }
+  }, [cultivationOpen, authView, farm.state_name, farm.district_name, farm.village_name, farm.block_name])
 
-  // 2. Auto-fetch Top 3 Recommended Crops + Complete 6-Part Crop Management Plan
   useEffect(() => {
-    api
-      .getCropIntelligence({
-        state_name: farm.state_name,
-        district_name: farm.district_name,
-        village_name: farm.village_name,
-        soil_type: farm.soil_type,
-        water_source: farm.water_source,
-        area_hectares: farm.area_hectares,
-        selected_crop: selectedCrop,
-        crop_stage: cropStage,
-        budget: farm.budget,
-        season: farm.season,
+    if (cultivationOpen || authView !== 'app' || farm.latitude == null || farm.longitude == null) return
+    if (Math.abs(farm.latitude) > 90 || Math.abs(farm.longitude) > 180) return
+    let current = true
+    const timer = setTimeout(() => {
+      api.getWeather(farm.latitude, farm.longitude)
+        .then((res) => { if (current) setLiveWeather(res) })
+        .catch(() => { if (current) setLiveWeather(null) })
+    }, 400)
+    return () => { current = false; clearTimeout(timer) }
+  }, [cultivationOpen, authView, farm.latitude, farm.longitude])
+
+  // Crop ranking is separate from the persisted cultivation plan.
+  useEffect(() => {
+    if (cultivationOpen || authView !== 'app' || activePage !== 'crop') return
+    let current = true
+    const timer = setTimeout(() => {
+      setCropIntel(null)
+      setCropError('')
+      api.recommendCrops({
+        state_name: farm.state_name, district_name: farm.district_name,
+        village_name: farm.village_name, block_name: farm.block_name,
+        water_source: farm.water_source, area_hectares: farm.area_hectares,
+        budget: farm.budget, season: farm.season,
+        objective: cropObjective, soil_ph: soilPh === '' ? null : Number(soilPh),
       })
-      .then((res) => {
-        setCropIntel(res)
-      })
-      .catch(() => {})
+        .then((res) => { if (current) setCropIntel(res) })
+        .catch((err) => { if (current) setCropError(err.message) })
+    }, 300)
+    return () => { current = false; clearTimeout(timer) }
   }, [
+    cultivationOpen,
+    authView,
+    activePage,
     farm.state_name,
     farm.district_name,
     farm.village_name,
-    farm.soil_type,
+    farm.block_name,
     farm.water_source,
     farm.area_hectares,
     farm.budget,
     farm.season,
-    selectedCrop,
-    cropStage,
+    cropObjective,
+    soilPh,
   ])
 
   // 3. Load ACER Learning History when visiting Outcome/Learning or Benchmark pages
@@ -303,26 +320,59 @@ export default function App() {
     }
   }, [activePage, outcomeResult, demoResult])
 
-  const env = cropIntel?.environmental_evidence ||
-    locations?.soil_evidence || {
-      temperature: 29,
-      air_humidity: 84,
-      rain_probability: 42,
-      weather_condition: 'Humid • Afternoon Showers Expected',
-      n_status: 'Medium',
-      p_status: 'Medium',
-      k_status: 'Medium',
-      ph_status: 'Neutral',
-      soil_fertility: 0.65,
-      source_level: 'village_soil_master_v4',
-    }
+  const fieldWeather = liveWeather &&
+    liveWeather.coordinates?.latitude === farm.latitude && liveWeather.coordinates?.longitude === farm.longitude
+    ? liveWeather : null
+  const freshWeather = ['live', 'cached'].includes(fieldWeather?.provider_status) ? fieldWeather : null
+  const [stateScope, districtScope, blockScope, villageScope] = locations.scope || []
+  const sameState = stateScope === farm.state_name
+  const sameDistrict = sameState && districtScope === farm.district_name
+  const sameBlock = sameDistrict && blockScope === farm.block_name
+  const soilPreview = sameBlock && villageScope === farm.village_name ? locations.soil_evidence : null
+  const categories = soilPreview?.measurements || {}
+  const env = {
+    ...freshWeather,
+    air_humidity: freshWeather?.humidity,
+    n_status: categories.N?.status,
+    p_status: categories.P?.status,
+    k_status: categories.K?.status,
+  }
 
   const handleFarmField = (e) => {
     const { name, type, value } = e.target
+    if (name === 'state_name') {
+      setFarm((prev) => ({
+        ...prev,
+        state_name: value,
+        district_name: '',
+        block_name: '',
+        village_name: '',
+        latitude: null,
+        longitude: null,
+      }))
+      return
+    }
+    if (['district_name', 'block_name', 'village_name'].includes(name)) {
+      setFarm((prev) => ({
+        ...prev,
+        [name]: value,
+        ...(name === 'district_name' ? { block_name: '' } : {}),
+        ...(name !== 'village_name' ? { village_name: '' } : {}),
+        latitude: null,
+        longitude: null,
+      }))
+      return
+    }
     setFarm((prev) => ({
       ...prev,
-      [name]: type === 'number' ? Number(value) : value,
+      [name]: type === 'number' ? (value === '' ? null : Number(value)) : value,
     }))
+  }
+
+  const soilDetail = (name) => {
+    const item = categories[name]
+    if (!item) return 'Unavailable'
+    return `${item.status} (${item.scope})`
   }
 
   async function ensureFarmSaved() {
@@ -331,7 +381,7 @@ export default function App() {
       ...farm,
       field_name: 'Main Field',
       area_hectares: Number(farm.area_hectares) || 2.0,
-      budget: Number(farm.budget) || 50000,
+      budget: farm.budget,
       season: farm.season || 'Kharif',
     })
     const merged = { ...farm, ...created }
@@ -349,25 +399,12 @@ export default function App() {
         ...farm,
         field_name: 'Main Field',
         area_hectares: Number(farm.area_hectares) || 2.0,
-        budget: Number(farm.budget) || 50000,
+        budget: farm.budget,
         season: farm.season || 'Kharif',
       })
       const merged = { ...farm, ...created }
       localStorage.setItem('agronexus-v2-farm', JSON.stringify(merged))
       setIdentity(merged)
-      const recRes = await api.recommendCrops({
-        state_name: farm.state_name,
-        district_name: farm.district_name,
-        village_name: farm.village_name,
-        soil_type: farm.soil_type,
-        water_source: farm.water_source,
-        area_hectares: Number(farm.area_hectares) || 2.0,
-        selected_crop: selectedCrop,
-        crop_stage: cropStage,
-        budget: Number(farm.budget) || 50000,
-        season: farm.season || 'Kharif',
-      })
-      setCropIntel(recRes)
       setActivePage('crop')
     } catch (err) {
       setError(err.message)
@@ -550,21 +587,9 @@ export default function App() {
   }
 
   const analysis = cropIntel?.selected_crop_analysis
-  const cropOverview = analysis?.crop_overview
-  const growingStages = analysis?.growing_stages || []
-  const resourceReq = analysis?.resource_requirements
   const whatToMonitor = analysis?.what_to_monitor || []
-  const riskPrev = analysis?.risk_and_prevention
-  const waterPlan = analysis?.water_plan
-  const fertPlan = analysis?.fertilizer_plan
   const topCrops = cropIntel?.top_crops || []
-  const cropSelectionErp = cropIntel?.crop_selection_erp
 
-  const smartDayCalendar =
-    DAY_BY_DAY_SMART_CALENDAR[selectedCrop] || DAY_BY_DAY_SMART_CALENDAR.default
-
-  const currentStepNumber =
-    SIDEBAR_ITEMS.find((i) => i.id === activePage)?.step || 0
 
   // Evidence Readiness bars for the Evidence Dashboard (Stage 7)
   const freshnessFactor = weatherAgeHours > 24 ? 0.54 : 1.0
@@ -677,33 +702,6 @@ export default function App() {
       </header>
 
       {/* ============================================================
-          VISUAL JOURNEY STEPPER BAR (8 FROZEN MODULES)
-         ============================================================ */}
-      <div className="journey-stepper-bar">
-        {JOURNEY_STEPS.map((st, idx) => {
-          const isCurrent = activePage === st.id
-          const isCompleted = currentStepNumber > st.step
-          return (
-            <div key={st.id} className="journey-step-wrapper">
-              <button
-                type="button"
-                className={`journey-step-node ${isCurrent ? 'current' : ''} ${
-                  isCompleted ? 'completed' : ''
-                }`}
-                onClick={() => setActivePage(st.id)}
-              >
-                <span className="j-dot">{isCompleted ? '●' : isCurrent ? '◉' : '○'}</span>
-                <span>{st.label}</span>
-              </button>
-              {idx < JOURNEY_STEPS.length - 1 && (
-                <div className={`journey-connector ${isCompleted ? 'done' : ''}`} />
-              )}
-            </div>
-          )
-        })}
-      </div>
-
-      {/* ============================================================
           MAIN BODY: LEFT SIDEBAR + PAGE CONTENT
          ============================================================ */}
       <div className="main-frame">
@@ -799,23 +797,21 @@ export default function App() {
                   </div>
                   <div className="ch-kv-box">
                     <span>Soil Condition</span>
-                    <strong>Good ({farm.soil_type})</strong>
-                    <small>N: {env.n_status} • P: {env.p_status} • K: {env.k_status}</small>
+                    <strong>{farm.soil_type} soil</strong>
+                    <small>N {soilDetail('N')} · P {soilDetail('P')} · K {soilDetail('K')}</small>
                   </div>
                   <div className="ch-kv-box">
                     <span>Weather Risk</span>
-                    <strong>{env.rain_probability >= 35 ? 'Moderate / Rain Risk' : 'Favorable'}</strong>
-                    <small>{env.temperature}°C • Rain {Math.round(env.rain_probability)}% • Hum {Math.round(env.air_humidity)}%</small>
+                    <strong>{freshWeather ? `Rain probability up to ${Math.round(freshWeather.rain_probability)}%` : 'Weather unavailable'}</strong>
+                    {freshWeather && <small>{freshWeather.temperature} °C · {freshWeather.humidity}% humidity</small>}
                   </div>
                   <div className="ch-kv-box">
-                    <span>Water Availability</span>
-                    <strong>Adequate</strong>
-                    <small>{farm.water_source} ({waterPlan ? `${waterPlan.total_farm_liters_per_day.toLocaleString()} L/d` : '112,500 L/d'})</small>
+                    <span>Water source</span>
+                    <strong>{farm.water_source}</strong>
                   </div>
                   <div className="ch-kv-box">
                     <span>Available Budget</span>
                     <strong>₹{Number(farm.budget || 50000).toLocaleString()}</strong>
-                    <small>Within cultivation plan</small>
                   </div>
                   <div className="ch-kv-box highlight-kv">
                     <span>Next Important Action</span>
@@ -882,9 +878,10 @@ export default function App() {
                   <div className="wf-field">
                     <label>State</label>
                     <select name="state_name" value={farm.state_name} onChange={handleFarmField}>
+                      <option value="">Select a state</option>
                       {(locations.states?.length
                         ? locations.states
-                        : ['Kerala', 'Tamil Nadu', 'Karnataka', 'Andhra Pradesh', 'Telangana']
+                        : []
                       ).map((st) => (
                         <option key={st} value={st}>
                           {st}
@@ -899,15 +896,25 @@ export default function App() {
                       name="district_name"
                       value={farm.district_name}
                       onChange={handleFarmField}
+                      required
                     >
-                      {(locations.districts?.length
+                      <option value="">Select a district</option>
+                      {(sameState && locations.districts?.length
                         ? locations.districts
-                        : [farm.district_name || 'Wayanad']
+                        : farm.district_name ? [farm.district_name] : []
                       ).map((dist) => (
                         <option key={dist} value={dist}>
                           {dist}
                         </option>
                       ))}
+                    </select>
+                  </div>
+
+                  <div className="wf-field">
+                    <label htmlFor="farm-block">Block or mandal</label>
+                    <select id="farm-block" name="block_name" value={farm.block_name} onChange={handleFarmField}>
+                      <option value="">{sameDistrict && locations.blocks?.length ? 'Select if known' : 'Block coverage unavailable'}</option>
+                      {sameDistrict && (locations.blocks || []).map((block) => <option key={block} value={block}>{block}</option>)}
                     </select>
                   </div>
 
@@ -921,7 +928,7 @@ export default function App() {
                       placeholder="Select or type village"
                     />
                     <datalist id="village-list">
-                      {(locations.villages || []).map((v) => (
+                      {sameBlock && (locations.villages || []).map((v) => (
                         <option key={v} value={v} />
                       ))}
                     </datalist>
@@ -958,7 +965,7 @@ export default function App() {
                     <input
                       type="number"
                       step="1000"
-                      min="2000"
+                      min="0"
                       name="budget"
                       value={farm.budget}
                       onChange={handleFarmField}
@@ -999,13 +1006,33 @@ export default function App() {
                   </div>
                 </div>
 
+                <div className="wf-grid-3">
+                  <div className="wf-field">
+                    <label htmlFor="farm-latitude">Field latitude (optional)</label>
+                    <input id="farm-latitude" name="latitude" type="number" min="-90" max="90" step="any"
+                      value={farm.latitude ?? ''} onChange={handleFarmField} required={farm.longitude != null} />
+                  </div>
+                  <div className="wf-field">
+                    <label htmlFor="farm-longitude">Field longitude (optional)</label>
+                    <input id="farm-longitude" name="longitude" type="number" min="-180" max="180" step="any"
+                      value={farm.longitude ?? ''} onChange={handleFarmField} required={farm.latitude != null} />
+                  </div>
+                </div>
+
                 <div className="auto-fetched-strip">
-                  <strong>✓ Auto-Fetched Soil & Weather for {farm.village_name || farm.district_name}:</strong>
+                  <strong>Soil Health Card context for {farm.village_name || farm.district_name}</strong>
                   <span>
-                    Soil N: <b>{env.n_status}</b> • P: <b>{env.p_status}</b> • K: <b>{env.k_status}</b> • pH:{' '}
-                    <b>{env.ph_status}</b> | Weather: <b>{env.temperature}°C</b> • Rain:{' '}
-                    <b>{Math.round(env.rain_probability)}%</b> • Humidity: <b>{Math.round(env.air_humidity)}%</b>
+                    N <b>{soilDetail('N')}</b> · P <b>{soilDetail('P')}</b> · K{' '}
+                    <b>{soilDetail('K')}</b> · pH <b>{soilDetail('pH')}</b>
                   </span>
+                  {soilPreview?.note && <small>{soilPreview.note}</small>}
+                  {soilPreview?.village_match === 'ambiguous' && <small>Select a block to identify this village.</small>}
+                  <small>
+                    {freshWeather
+                      ? `${freshWeather.source} · ${freshWeather.provider_status === 'cached' ? 'Cached' : 'Current'} · ${freshWeather.temperature} °C · up to ${Math.round(freshWeather.rain_probability)}% hourly rain probability in the upcoming six-hour window`
+                      : fieldWeather?.stale ? 'Weather data is stale. A current forecast is unavailable.'
+                      : 'Current weather requires valid field coordinates and a provider response.'}
+                  </small>
                 </div>
 
                 <div className="wf-footer-right">
@@ -1027,104 +1054,92 @@ export default function App() {
                   <div>
                     <span className="tag-pill">Module 2 • Level-1 Decision (crop_selection)</span>
                     <h1>Crop Recommendation — What Should You Grow?</h1>
-                    <p>
-                      Ranked for <strong>{farm.village_name}, {farm.district_name}</strong> ({farm.area_hectares} ha,{' '}
-                      {farm.soil_type} soil, {farm.season} season, Budget ₹{Number(farm.budget || 50000).toLocaleString()}).
-                    </p>
+                    <p>{[farm.village_name, farm.district_name, farm.state_name, farm.season].filter(Boolean).join(' · ')}</p>
                   </div>
-                  <span className="status-ok-badge">
-                    Evidence Readiness:{' '}
-                    {cropSelectionErp
-                      ? `${Math.round(cropSelectionErp.sufficiency_score * 100)}%`
-                      : '90%'}{' '}
-                    ✓
-                  </span>
                 </div>
 
-                {viewMode === 'research' && cropSelectionErp && (
-                  <div className="erp-explain-card">
-                    <div className="erp-explain-top">
-                      <div>
-                        <strong>📋 Crop Selection ERP (Evidence Requirement Profile → A0 → A1)</strong>
-                        <p>
-                          ERP weights for <code>decision_type = crop_selection</code> before ranking suitable crops:
-                        </p>
-                      </div>
-                      <div className="suff-meter-inline">
-                        <span>
-                          Sufficiency: <b>{Math.round(cropSelectionErp.sufficiency_score * 100)}%</b> (Req: 70%)
-                        </span>
-                        <div className="suff-bar-track">
-                          <div
-                            className="suff-bar-fill"
-                            style={{ width: `${Math.round(cropSelectionErp.sufficiency_score * 100)}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <div className="erp-weights-pill-grid">
-                      {cropSelectionErp.weights.map((w) => (
-                        <div key={w.attribute} className="erp-weight-chip">
-                          <div className="ewc-top">
-                            <span>{w.label}</span>
-                            <strong>w = {w.weight.toFixed(2)}</strong>
-                          </div>
-                          <small>{w.value}</small>
-                        </div>
-                      ))}
-                    </div>
+                <div className="wf-grid-3">
+                  <div className="wf-field">
+                    <label htmlFor="crop-objective">Recommendation objective</label>
+                    <select id="crop-objective" value={cropObjective} onChange={(e) => setCropObjective(e.target.value)}>
+                      {CROP_OBJECTIVES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </div>
+                  <div className="wf-field">
+                    <label htmlFor="crop-soil-ph">Plot test pH (optional)</label>
+                    <input id="crop-soil-ph" type="number" min="0" max="14" step="0.1"
+                      value={soilPh} onChange={(e) => setSoilPh(e.target.value)} />
+                  </div>
+                </div>
+
+                {cropError && <p role="alert">{cropError}</p>}
+                {!cropIntel && !cropError && <p role="status">Checking crop evidence…</p>}
+                {cropIntel?.objective.status === 'fallback' && <p>{cropIntel.objective.reason} Showing balanced screening.</p>}
+                {cropIntel?.status === 'insufficient_evidence' && <p>Insufficient evidence to rank crops. The entries below are catalog references.</p>}
+                {cropIntel && (
+                  <div className="auto-fetched-strip">
+                    <strong>Evidence coverage</strong>
+                    <span>
+                      {cropIntel.evidence.history.rows
+                        ? `${cropIntel.evidence.history.rows} district-season records · latest year ${cropIntel.evidence.history.latest_year}`
+                        : 'Comparable district-season production history unavailable'}
+                      {' · '}{cropIntel.evidence.climate.status === 'available' ? 'Historical climate available' : 'Comparable historical climate unavailable'}
+                    </span>
+                    {cropIntel.location.archive_match.match_type === 'rename' && (
+                      <small>District rename matched to {cropIntel.location.archive_match.district_names.join(' / ')}.</small>
+                    )}
+                    {cropIntel.location.archive_match.match_type === 'boundary_review' && (
+                      <small>District boundaries changed. Archive totals from earlier boundaries are excluded.</small>
+                    )}
+                    <small>Future climate projections and farm-level profit estimates are unavailable.</small>
                   </div>
                 )}
 
                 <div className="top-crops-grid">
-                  {topCrops.map((item, index) => {
-                    const cleanName = item.crop.split(' (')[0]
+                  {topCrops.map((item) => {
+                    const cleanName = item.crop
                     const isSelected = selectedCrop.toLowerCase() === cleanName.toLowerCase()
-                    const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'
                     return (
                       <div
-                        key={item.crop}
+                        key={item.crop_id}
                         className={`crop-rec-card ${isSelected ? 'selected' : ''}`}
                         onClick={() => setSelectedCrop(cleanName)}
                       >
                         <div className="crop-card-top">
                           <span className="rank-badge">
-                            {medal} Rank #{index + 1}
+                            {item.rank ? `Rank ${item.rank}` : 'Catalog entry'}
                           </span>
-                          <span className="suitability-pill">{item.suitability_score}% Match</span>
+                          {item.suitability_score != null && (
+                            <span className="suitability-pill">{item.suitability_score} screening points</span>
+                          )}
                         </div>
                         <div className="crop-icon-title">
-                          <span className="crop-big-icon">{item.icon}</span>
                           <div>
                             <h3>{item.crop}</h3>
-                            <small>{item.variety || `Duration: ${item.growth_duration_days}`}</small>
+                            <small>Catalog duration {item.growth_duration_days.join('–')} days</small>
                           </div>
                         </div>
-                        <p className="crop-reason">{item.reason}</p>
-
                         <div className="why-crop-box">
-                          <strong>Why {cleanName}?</strong>
+                          <strong>{item.confidence} evidence · {Math.round(item.score_coverage * 100)}% coverage</strong>
                           <ul>
-                            {(item.why_this_crop || [
-                              '✓ Suitable soil',
-                              '✓ Suitable climate',
-                              '✓ Good seasonal suitability',
-                              '✓ Fits farmer budget',
-                            ]).map((chk, i) => (
-                              <li key={i}>{chk}</li>
+                            {[...item.why_this_crop, ...item.limitations].map((detail) => (
+                              <li key={detail}>{detail}</li>
                             ))}
                           </ul>
                         </div>
 
                         <div className="crop-mini-specs">
                           <div>
-                            <span>Seasonal Water</span>
-                            <strong>{item.water_mm_season} mm</strong>
+                            <span>Published crop water reference</span>
+                            <strong>
+                              {item.crop_water_reference ? `${item.crop_water_reference.min}–${item.crop_water_reference.max} mm per growing period` : 'Unavailable'}
+                            </strong>
                           </div>
                           <div>
-                            <span>Base NPK</span>
+                            <span>Compatible plot NPK comparison</span>
                             <strong>
-                              {item.base_npk_kg_ha.N}:{item.base_npk_kg_ha.P}:{item.base_npk_kg_ha.K} kg/ha
+                              {Object.entries(item.nutrient_compatibility).filter(([, item]) => item.score != null)
+                                .map(([nutrient, item]) => `${nutrient} ${item.status.replaceAll('_', ' ')}`).join(' · ') || 'Unavailable'}
                             </strong>
                           </div>
                         </div>
@@ -1169,273 +1184,15 @@ export default function App() {
               MODULE 3: 📅 CROP MANAGEMENT PLAN & SMART CROP CALENDAR
              ============================================================ */}
           {activePage === 'analysis' && (
-            <div className="page-card-container">
-              <div className="wireframe-card">
-                <div className="wf-header-split">
-                  <div>
-                    <span className="tag-pill">Module 3 • Crop Management Plan & Smart Crop Calendar</span>
-                    <h1>
-                      {selectedCrop} — Complete Growing Plan & Smart Calendar
-                    </h1>
-                    <p>
-                      Knowledge & resource guide for growing <strong>{selectedCrop}</strong> across{' '}
-                      <strong>{farm.area_hectares} hectares</strong> in{' '}
-                      <strong>{farm.village_name}, {farm.district_name}</strong>.
-                    </p>
-                  </div>
-                  <span className="status-ok-badge">
-                    {cropOverview?.suitability_score ?? 94}% Suitability Match ✓
-                  </span>
-                </div>
-
-                {/* 1. 🌱 CROP OVERVIEW */}
-                {cropOverview && (
-                  <section className="cmp-section">
-                    <h2 className="cmp-title">1. 🌱 Crop Overview</h2>
-                    <div className="overview-grid-4">
-                      <div className="ov-item">
-                        <span>Crop & Variety</span>
-                        <strong>
-                          {cropOverview.icon} {cropOverview.crop_name}
-                        </strong>
-                        <small>{cropOverview.recommended_variety}</small>
-                      </div>
-                      <div className="ov-item">
-                        <span>Suitable Season & Duration</span>
-                        <strong>{cropOverview.suitable_season}</strong>
-                        <small>Duration: {cropOverview.crop_duration}</small>
-                      </div>
-                      <div className="ov-item">
-                        <span>Expected Harvest Yield</span>
-                        <strong>{cropOverview.expected_total_yield}</strong>
-                        <small>{cropOverview.expected_yield_per_ha}</small>
-                      </div>
-                      <div className="ov-item">
-                        <span>Suitable Soil & Temperature</span>
-                        <strong>{cropOverview.suitable_soil_type}</strong>
-                        <small>Temp Range: {cropOverview.temperature_range}</small>
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                {/* 2. 📅 SMART DAY-BY-DAY CROP CALENDAR */}
-                <section className="cmp-section">
-                  <h2 className="cmp-title">
-                    2. 📅 Smart Crop Calendar & Stage Monitoring ({selectedCrop})
-                  </h2>
-                  <div className="stages-table-wrapper">
-                    <table className="cmp-table">
-                      <thead>
-                        <tr>
-                          <th>Timeline</th>
-                          <th>Growth Phase</th>
-                          <th>Key Agronomic Tasks</th>
-                          <th>🔍 What to Monitor at This Stage</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {smartDayCalendar.map((row, idx) => (
-                          <tr key={idx}>
-                            <td>
-                              <span className="cal-week-badge">{row.days}</span>
-                            </td>
-                            <td>
-                              <strong>{row.phase}</strong>
-                            </td>
-                            <td>{row.action}</td>
-                            <td className="risk-cell">{row.monitor}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-
-                {/* 3. 💧 RESOURCE, WATER & NPK FERTILIZER REQUIREMENTS */}
-                <section className="cmp-section">
-                  <h2 className="cmp-title">3. 💧 Resource, Water & NPK Fertilizer Plan</h2>
-
-                  {resourceReq && (
-                    <div className="overview-grid-4" style={{ marginBottom: '12px' }}>
-                      <div className="ov-item">
-                        <span>Seed Quantity & Spacing</span>
-                        <strong>{resourceReq.seed_quantity}</strong>
-                        <small>Spacing: {resourceReq.spacing}</small>
-                      </div>
-                      <div className="ov-item">
-                        <span>Irrigation Frequency</span>
-                        <strong>{resourceReq.irrigation_frequency}</strong>
-                        <small>Source: {farm.water_source}</small>
-                      </div>
-                      <div className="ov-item">
-                        <span>Labour Requirement</span>
-                        <strong>{resourceReq.labour_requirement}</strong>
-                        <small>Land prep through harvest</small>
-                      </div>
-                      <div className="ov-item">
-                        <span>Estimated Cost vs. Budget</span>
-                        <strong>{resourceReq.total_estimated_cost}</strong>
-                        <small>
-                          Budget: {resourceReq.farmer_budget} ({resourceReq.budget_status})
-                        </small>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="analysis-two-col">
-                    {waterPlan && (
-                      <div className="analysis-panel water-panel">
-                        <div className="ap-header">
-                          <span>💧 Daily & Seasonal Water Requirement</span>
-                          <h3>{waterPlan.total_farm_liters_per_day.toLocaleString()} Liters / Day</h3>
-                          <small>
-                            For {farm.area_hectares} ha ({waterPlan.liters_per_ha_per_day.toLocaleString()} L/ha/day •{' '}
-                            {waterPlan.daily_stage_need_mm} mm/day)
-                          </small>
-                        </div>
-                        <ul className="ap-list">
-                          <li>
-                            <strong>Seasonal Crop Water Need:</strong> {waterPlan.seasonal_water_mm} mm total
-                          </li>
-                          <li>
-                            <strong>Recommended Irrigation Method:</strong> {waterPlan.recommended_method}
-                          </li>
-                          <li>
-                            <strong>Available Water Source:</strong> {waterPlan.water_source_used}
-                          </li>
-                        </ul>
-                        <div className="ap-guidance-box">
-                          <strong>Rain-Adjusted Irrigation Schedule:</strong>
-                          <p>{waterPlan.schedule_guidance}</p>
-                        </div>
-                      </div>
-                    )}
-
-                    {fertPlan && (
-                      <div className="analysis-panel fert-panel">
-                        <div className="ap-header">
-                          <span>🧪 Soil-Adjusted NPK Fertilizer Plan</span>
-                          <h3>
-                            N: {fertPlan.nitrogen_n_kg_ha} • P: {fertPlan.phosphorus_p_kg_ha} • K:{' '}
-                            {fertPlan.potassium_k_kg_ha} kg/ha
-                          </h3>
-                          <small>
-                            Total for {farm.area_hectares} ha: N={fertPlan.total_farm_npk_kg.N_kg} kg, P=
-                            {fertPlan.total_farm_npk_kg.P_kg} kg, K={fertPlan.total_farm_npk_kg.K_kg} kg
-                          </small>
-                        </div>
-                        <ul className="ap-list">
-                          <li>
-                            <strong>Dataset Soil Baseline:</strong> {fertPlan.village_soil_status}
-                          </li>
-                          <li>
-                            <strong>Recommended Products:</strong> {fertPlan.recommended_products}
-                          </li>
-                          <li>
-                            <strong>pH Amendment:</strong> {fertPlan.ph_amendment}
-                          </li>
-                        </ul>
-                        <div className="ap-guidance-box">
-                          <strong>Split Fertilizer Schedule:</strong>
-                          <p>{fertPlan.application_schedule}</p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </section>
-
-                {/* 4. 🧑‍🌾 COMPLETE STAGE-BY-STAGE GROWING PLAN */}
-                {growingStages.length > 0 && (
-                  <section className="cmp-section">
-                    <h2 className="cmp-title">
-                      4. 🧑‍🌾 Detailed Stage-by-Stage Growing Plan
-                    </h2>
-                    <div className="stages-table-wrapper">
-                      <table className="cmp-table">
-                        <thead>
-                          <tr>
-                            <th>Stage</th>
-                            <th>What to Do</th>
-                            <th>What the Crop Needs</th>
-                            <th>What to Monitor</th>
-                            <th>Important Risks</th>
-                            <th>Expected Condition</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {growingStages.map((st) => (
-                            <tr key={st.stage_num}>
-                              <td>
-                                <strong>
-                                  Stage {st.stage_num}: {st.stage}
-                                </strong>
-                              </td>
-                              <td>{st.what_to_do}</td>
-                              <td>{st.what_crop_needs}</td>
-                              <td>{st.what_to_monitor}</td>
-                              <td className="risk-cell">{st.important_risks}</td>
-                              <td>{st.expected_condition}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
-                )}
-
-                {/* 5. 🚨 RISK & PREVENTION */}
-                {riskPrev && (
-                  <section className="cmp-section">
-                    <h2 className="cmp-title">5. 🚨 Proactive Risk & Prevention Profile</h2>
-                    <div className="overview-grid-4">
-                      <div className="ov-item">
-                        <span>Common Diseases</span>
-                        <strong>{riskPrev.diseases[0]}</strong>
-                        <small>{riskPrev.diseases.slice(1).join(' • ')}</small>
-                      </div>
-                      <div className="ov-item">
-                        <span>Common Pests</span>
-                        <strong>{riskPrev.pests[0]}</strong>
-                        <small>{riskPrev.pests.slice(1).join(' • ')}</small>
-                      </div>
-                      <div className="ov-item">
-                        <span>Abiotic Stress Risks</span>
-                        <strong>Weather & Moisture</strong>
-                        <small>{riskPrev.abiotic_stress.join(' • ')}</small>
-                      </div>
-                      <div className="ov-item">
-                        <span>Preventive Protocol</span>
-                        <strong>Canopy & Root Care</strong>
-                        <small>{riskPrev.prevention}</small>
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                <div className="wf-footer-between">
-                  <button
-                    type="button"
-                    className="secondary-cta-btn"
-                    onClick={() => setActivePage('crop')}
-                  >
-                    ← Back to Crop Recommendation
-                  </button>
-                  <button
-                    type="button"
-                    className="primary-cta-btn"
-                    onClick={() => setActivePage('monitoring')}
-                  >
-                    Proceed to Continuous Crop Monitoring (📊 Module 4) →
-                  </button>
-                </div>
-              </div>
-            </div>
+            <CultivationPlan
+              selectedCrop={selectedCrop}
+              preferredFieldId={identity?.field_id}
+              onFarmSetup={() => setActivePage('farm')}
+              onCropSelection={() => setActivePage('crop')}
+            />
           )}
 
-          {/* ============================================================
-              MODULE 4: 📊 CONTINUOUS CROP MONITORING & RISK ALERTS
-             ============================================================ */}
+          {/* Crop monitoring */}
           {activePage === 'monitoring' && (
             <div className="page-card-container">
               <div className="wireframe-card">

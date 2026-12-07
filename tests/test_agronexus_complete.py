@@ -30,11 +30,13 @@ from backend.services.spatial_cnda import (
     encode_7d_context,
     vector_from_encoded,
 )
+from backend.crop_recommendation.india_recommender import recommend_crops
 
 
 def _setup_temp_db(tmp_path: Path, monkeypatch) -> tuple[Path, str, str]:
     test_db = tmp_path / "test_agronexus_v2.db"
     monkeypatch.setattr(db_mod, "DEFAULT_DATABASE_PATH", test_db)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{test_db.as_posix()}")
     db_mod.initialize_database(test_db)
     update_scoring_config(ADIEScoringConfig().to_dict())
     farm_id, field_id = str(uuid.uuid4()), str(uuid.uuid4())
@@ -346,3 +348,36 @@ def test_fastapi_endpoints(tmp_path: Path, monkeypatch):
     r_ledger = client.get("/api/acer")
     assert r_ledger.status_code == 200
     assert len(r_ledger.json()["acer_records"]) >= 5
+
+
+def test_data_backed_crop_recommender_is_exact_and_budget_independent():
+    first = recommend_crops(
+        state_name="Andhra Pradesh",
+        district_name="East Godavari",
+        season="Kharif",
+        soil_ph=6.5,
+    )
+    second = recommend_crops(
+        state_name="Andhra Pradesh",
+        district_name="East Godavari",
+        season="Kharif",
+        soil_ph=6.5,
+    )
+    assert first["score_is_probability"] is False
+    assert first["location"]["exact_match"] is True
+    assert first["recommendations"]
+    assert [row["crop"] for row in first["recommendations"]] == [
+        row["crop"] for row in second["recommendations"]
+    ]
+    assert all("limitations" in row and "score_components" in row for row in first["recommendations"])
+
+
+def test_data_backed_crop_recommender_discloses_missing_location_evidence():
+    result = recommend_crops(
+        state_name="State not in dataset",
+        district_name="District not in dataset",
+        season="Rabi",
+    )
+    assert result["evidence"]["climate_source"] == "unavailable"
+    assert result["recommendations"]
+    assert all(row["confidence"] == "Limited" for row in result["recommendations"])

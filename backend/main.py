@@ -9,14 +9,16 @@ import uuid
 import hashlib
 import secrets
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
@@ -32,12 +34,11 @@ from services.adaptive_engine import (
     update_scoring_config,
 )
 from services.benchmark import run_benchmark_suite, run_guided_closed_loop_demo
-from services.evidence_providers import (
-    list_locations,
-    lookup_soil_and_weather_evidence,
-    recommend_top_crops_and_plan,
-)
+from crop_recommendation.catalog import catalog, catalog_summary
+from crop_recommendation.india_recommender import OBJECTIVES, recommend_crops
+from crop_recommendation.local_evidence import locations, soil_categories
 from services.seed import seed_database
+from services import cultivation
 from ml.disease_evidence import analyze_disease_evidence
 from auth import current_user, create_token, hash_password, verify_password
 from config import ALLOWED_ORIGINS, AUTH_MODE, JWT_TTL_MINUTES, RESET_TOKEN_TTL_MINUTES, RATE_LIMIT_PER_MINUTE
@@ -62,6 +63,11 @@ class AuthRequest(BaseModel):
     phone: str | None = Field(default=None, min_length=7, max_length=20)
     password: str = Field(min_length=8, max_length=128)
 
+    @field_validator("email", "username", "phone", mode="before")
+    @classmethod
+    def empty_optional_values_to_none(cls, value: Any) -> Any:
+        return None if isinstance(value, str) and not value.strip() else value
+
 
 class ResetRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
@@ -81,6 +87,43 @@ class SoilTestRequest(BaseModel):
     source: str = Field(default="farmer_input", max_length=100)
 
 
+class CultivationRequest(BaseModel):
+    field_id: str = Field(min_length=1, max_length=100)
+    crop_name: str = Field(min_length=1, max_length=100)
+    start_date: date
+    planting_basis: Literal["sowing", "transplanting"]
+    timezone: str = Field(min_length=1, max_length=64)
+
+
+class CultivationEventRequest(BaseModel):
+    kind: Literal["stage", "task", "observation", "intervention", "outcome", "harvest", "finish"]
+    happened_on: date
+    memo: str = Field(default="", max_length=2000)
+    stage: str | None = Field(default=None, max_length=80)
+    task_id: str | None = Field(default=None, max_length=80)
+    related_event_id: str | None = Field(default=None, max_length=100)
+
+
+def cultivation_owner(user: dict[str, Any] | None = Depends(current_user)) -> str:
+    if user is None:
+        raise HTTPException(status_code=401, detail="Log in to access cultivation plans.")
+    return str(user["user_id"])
+
+
+def cultivation_request_key(key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128)) -> str:
+    if not key.strip():
+        raise HTTPException(status_code=422, detail="An idempotency key is required.")
+    return key.strip()
+
+
+def cultivation_operation(operation, **arguments):
+    try:
+        with closing(connect()) as db, db:
+            return operation(db, **arguments)
+    except cultivation.CultivationError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize_database()
@@ -98,11 +141,15 @@ app = FastAPI(
 
 
 async def _rate_dispatch(request: Request, call_next):
-    if request.url.path not in {"/api/health", "/docs", "/openapi.json"}:
-        rate_limit(request)
+    if request.method != "OPTIONS" and request.url.path not in {"/api/health", "/docs", "/openapi.json"}:
+        try:
+            rate_limit(request)
+        except HTTPException as error:
+            return JSONResponse({"detail": error.detail}, status_code=error.status_code)
     return await call_next(request)
 
 
+app.add_middleware(BaseHTTPMiddleware, dispatch=_rate_dispatch)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -110,16 +157,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(
-    BaseHTTPMiddleware,
-    dispatch=_rate_dispatch,
-)
-
-
 class FarmRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     state_name: str | None = None
     district_name: str | None = None
+    block_name: str | None = None
     village_name: str | None = None
     field_name: str = Field(default="Main field", min_length=2, max_length=100)
     soil_type: str | None = "loamy"
@@ -128,21 +170,44 @@ class FarmRequest(BaseModel):
     area_hectares: float | None = Field(default=None, gt=0)
     budget: float | None = Field(default=50000.0, ge=0)
     season: str | None = "Kharif"
-    latitude: float | None = Field(default=11.60, ge=-90, le=90)
-    longitude: float | None = Field(default=76.08, ge=-180, le=180)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def check_coordinate_pair(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Supply both field coordinates or leave both empty.")
+        return self
+
+
+class NutrientTestInput(BaseModel):
+    value: float = Field(ge=0, allow_inf_nan=False)
+    unit: str = Field(min_length=1, max_length=40)
+    basis: str = Field(min_length=1, max_length=80)
+    method: str = Field(min_length=1, max_length=80)
+    source: str = Field(min_length=1, max_length=160)
 
 
 class CropRecommendRequest(BaseModel):
     state_name: str | None = "Kerala"
     district_name: str | None = "Wayanad"
+    block_name: str | None = None
     village_name: str | None = "Achooranam"
     soil_type: str = "loamy"
     water_source: str = "Borewell & Rainfed"
-    area_hectares: float = 2.0
+    area_hectares: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     selected_crop: str | None = None
     crop_stage: str = "flowering"
-    budget: float = 50000.0
+    budget: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     season: str = "Kharif"
+    soil_ph: float | None = Field(default=None, ge=0, le=14)
+    nitrogen: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    phosphorus: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    potassium: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    temperature: float | None = Field(default=None, ge=-10, le=60)
+    rainfall: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    npk_tests: dict[Literal["N", "P", "K"], NutrientTestInput] = Field(default_factory=dict)
+    objective: str = "balanced"
 
 
 class DiseaseImageEvidenceRequest(BaseModel):
@@ -321,13 +386,10 @@ def get_locations(
     state_name: str | None = Query(default=None),
     district_name: str | None = Query(default=None),
     village_name: str | None = Query(default=None),
+    block_name: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    loc_lists = list_locations(state_name=state_name, district_name=district_name)
-    soil_evidence = lookup_soil_and_weather_evidence(
-        state_name=state_name,
-        district_name=district_name,
-        village_name=village_name,
-    )
+    loc_lists = locations(state_name, district_name, block_name)
+    soil_evidence = soil_categories(state_name, district_name, village_name, block_name)
     return {
         **loc_lists,
         "soil_evidence": soil_evidence,
@@ -335,47 +397,50 @@ def get_locations(
     }
 
 
+@app.get("/api/crops/catalog")
+def get_crop_catalog() -> dict[str, Any]:
+    return {**catalog_summary(), "crops": catalog(), "objectives": OBJECTIVES}
+
+
+def _crop_response(**options):
+    if options.get("objective") not in OBJECTIVES:
+        raise HTTPException(status_code=422, detail="Unsupported crop recommendation objective.")
+    result = recommend_crops(**options)
+    audit_id = str(uuid.uuid4())
+    with closing(connect()) as db, db:
+        db.execute("INSERT INTO crop_recommendation_audits(audit_id, payload) VALUES (?, ?)",
+                   (audit_id, json.dumps({name: value for name, value in result.items() if name != "top_crops"}, allow_nan=False)))
+    return {**result, "audit_id": audit_id}
+
+
 @app.get("/api/crop-intelligence")
 def get_crop_intelligence(
     state_name: str | None = Query(default="Kerala"),
     district_name: str | None = Query(default="Wayanad"),
     village_name: str | None = Query(default="Achooranam"),
-    soil_type: str = Query(default="loamy"),
-    water_source: str = Query(default="Borewell & Rainfed"),
-    area_hectares: float = Query(default=2.0),
-    selected_crop: str | None = Query(default=None),
-    crop_stage: str = Query(default="flowering"),
-    budget: float = Query(default=50000.0),
+    block_name: str | None = Query(default=None),
+    water_source: str | None = Query(default=None),
+    area_hectares: float | None = Query(default=None, gt=0, allow_inf_nan=False),
+    budget: float | None = Query(default=None, ge=0, allow_inf_nan=False),
     season: str = Query(default="Kharif"),
+    objective: str = Query(default="balanced"),
 ) -> dict[str, Any]:
-    return recommend_top_crops_and_plan(
+    return _crop_response(
         state_name=state_name,
         district_name=district_name,
         village_name=village_name,
-        soil_type=soil_type,
+        block_name=block_name,
         water_source=water_source,
         area_hectares=area_hectares,
-        selected_crop=selected_crop,
-        crop_stage=crop_stage,
         budget=budget,
         season=season,
+        objective=objective,
     )
 
 
 @app.post("/api/evidence/recommend-crops")
 def post_recommend_crops(payload: CropRecommendRequest) -> dict[str, Any]:
-    return recommend_top_crops_and_plan(
-        state_name=payload.state_name,
-        district_name=payload.district_name,
-        village_name=payload.village_name,
-        soil_type=payload.soil_type,
-        water_source=payload.water_source,
-        area_hectares=payload.area_hectares,
-        selected_crop=payload.selected_crop,
-        crop_stage=payload.crop_stage,
-        budget=payload.budget,
-        season=payload.season,
-    )
+    return _crop_response(**payload.model_dump(exclude={"soil_type", "selected_crop", "crop_stage"}))
 
 
 @app.post("/api/evidence/image")
@@ -389,9 +454,13 @@ def process_disease_image_evidence(payload: DiseaseImageEvidenceRequest) -> dict
 
 
 @app.get("/api/farms")
-def list_farms(user: dict[str, Any] | None = Depends(current_user)) -> list[dict[str, Any]]:
+def list_farms(owned: bool = False, user: dict[str, Any] | None = Depends(current_user)) -> list[dict[str, Any]]:
     with connect() as connection:
-        if user:
+        if owned:
+            if user is None:
+                raise HTTPException(status_code=401, detail="Log in to access your fields.")
+            farms = connection.execute("SELECT * FROM farms WHERE owner_id = ? ORDER BY created_at DESC", (user["user_id"],)).fetchall()
+        elif user:
             farms = connection.execute("SELECT * FROM farms WHERE owner_id = ? OR ? IN ('admin', 'advisor') ORDER BY created_at DESC", (user["user_id"], user["role"])).fetchall()
         else:
             farms = connection.execute("SELECT * FROM farms ORDER BY created_at DESC").fetchall()
@@ -406,23 +475,20 @@ def list_farms(user: dict[str, Any] | None = Depends(current_user)) -> list[dict
 def create_farm(payload: FarmRequest, user: dict[str, Any] | None = Depends(current_user)) -> dict[str, Any]:
     farm_id, field_id = str(uuid.uuid4()), str(uuid.uuid4())
     try:
-        soil_info = lookup_soil_and_weather_evidence(
-            state_name=payload.state_name,
-            district_name=payload.district_name,
-            village_name=payload.village_name,
-        )
+        soil_info = soil_categories(payload.state_name, payload.district_name, payload.village_name, payload.block_name)
         with connect() as connection:
             seed_database(connection)
             connection.execute(
                 """INSERT INTO farms
-                   (farm_id, name, owner_id, state_name, district_name, village_name, latitude, longitude)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (farm_id, name, owner_id, state_name, district_name, block_name, village_name, latitude, longitude)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     farm_id,
                     payload.name,
                     user["user_id"] if user else None,
                     payload.state_name,
                     payload.district_name,
+                    payload.block_name,
                     payload.village_name,
                     payload.latitude,
                     payload.longitude,
@@ -451,6 +517,42 @@ def create_farm(payload: FarmRequest, user: dict[str, Any] | None = Depends(curr
         }
     except sqlite3.Error as error:
         raise _bad_request(error) from error
+
+
+@app.post("/api/cultivations", status_code=201)
+def start_cultivation(
+    payload: CultivationRequest,
+    owner: str = Depends(cultivation_owner),
+    key: str = Depends(cultivation_request_key),
+) -> dict:
+    return cultivation_operation(cultivation.create_cultivation, owner=owner, key=key, **payload.model_dump())
+
+
+@app.get("/api/fields/{field_id}/active-cultivation")
+def read_active_cultivation(field_id: str, owner: str = Depends(cultivation_owner)) -> dict:
+    return {"cultivation": cultivation_operation(cultivation.get_active_plan, field_id=field_id, owner=owner)}
+
+
+@app.get("/api/fields/{field_id}/cultivations")
+def read_cultivations(field_id: str, owner: str = Depends(cultivation_owner)) -> list[dict]:
+    return cultivation_operation(cultivation.list_cultivations, field_id=field_id, owner=owner)
+
+
+@app.get("/api/cultivations/{cultivation_id}/plan")
+def read_cultivation_plan(cultivation_id: str, owner: str = Depends(cultivation_owner)) -> dict:
+    return cultivation_operation(cultivation.get_plan, cultivation_id=cultivation_id, owner=owner)
+
+
+@app.post("/api/cultivations/{cultivation_id}/events", status_code=201)
+def log_cultivation_event(
+    cultivation_id: str,
+    payload: CultivationEventRequest,
+    owner: str = Depends(cultivation_owner),
+    key: str = Depends(cultivation_request_key),
+) -> dict:
+    return cultivation_operation(
+        cultivation.add_event, cultivation_id=cultivation_id, owner=owner, key=key, **payload.model_dump()
+    )
 
 
 @app.post("/api/soil-tests", status_code=201)

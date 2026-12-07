@@ -60,6 +60,8 @@ def decode_token(token: str) -> dict[str, Any]:
             raise ValueError
         return data
     except (ValueError, TypeError, json.JSONDecodeError):
+        if AUTH_MODE != "required":
+            return {}
         raise HTTPException(status_code=401, detail="Invalid or expired access token")
 
 
@@ -69,6 +71,8 @@ def current_user(authorization: str | None = Header(default=None)) -> dict[str, 
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Bearer authentication required")
     claims = decode_token(authorization.split(" ", 1)[1])
+    if not claims and AUTH_MODE != "required":
+        return None
     with connect() as db:
         row = db.execute(
             "SELECT user_id, email, username, phone, role, is_active FROM users WHERE user_id = ?",

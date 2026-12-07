@@ -3,32 +3,43 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
+if __package__ == "backend.database":
+    from ..config import sqlite_path
+elif __package__:
+    from config import sqlite_path
+else:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from config import sqlite_path
 
 DATABASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DATABASE_PATH = DATABASE_DIR / "agronexus.db"
 SCHEMA_PATH = DATABASE_DIR / "schema.sql"
+CULTIVATION_MIGRATION = DATABASE_DIR / "migrations" / "003_cultivations.sql"
 
 
-def connect(database_path: str | Path = DEFAULT_DATABASE_PATH) -> sqlite3.Connection:
+def connect(database_path: str | Path | None = None) -> sqlite3.Connection:
     """Return a SQLite connection configured for referential integrity."""
-    connection = sqlite3.connect(database_path)
+    connection = sqlite3.connect(database_path if database_path is not None else sqlite_path())
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
 
-def initialize_database(database_path: str | Path = DEFAULT_DATABASE_PATH) -> Path:
+def initialize_database(database_path: str | Path | None = None) -> Path:
     """Create every AgroNexus table and index if it does not already exist."""
-    destination = Path(database_path)
+    destination = Path(database_path) if database_path is not None else sqlite_path()
     destination.parent.mkdir(parents=True, exist_ok=True)
 
-    with connect(destination) as connection:
+    with closing(connect(destination)) as connection, connection:
         connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         # Idempotent additive migrations keep existing local demo databases usable.
         for statement in (
             "ALTER TABLE farms ADD COLUMN owner_id TEXT REFERENCES users(user_id)",
+            "ALTER TABLE farms ADD COLUMN block_name TEXT",
             "ALTER TABLE users ADD COLUMN username TEXT",
             "ALTER TABLE users ADD COLUMN phone TEXT",
         ):
@@ -46,6 +57,9 @@ def initialize_database(database_path: str | Path = DEFAULT_DATABASE_PATH) -> Pa
         connection.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL"
         )
+        if not connection.execute("SELECT 1 FROM schema_migrations WHERE version = 3").fetchone():
+            connection.commit()
+            connection.executescript(CULTIVATION_MIGRATION.read_text(encoding="utf-8"))
 
     return destination
 

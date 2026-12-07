@@ -1913,3 +1913,161 @@ body {
 .auth-submit { width: 100%; margin-top: 5px; }.auth-error { background: #fff0ee; color: #a94437; padding: 11px 13px; border-radius: 9px; margin-bottom: 15px; font-size: .9rem; }.auth-divider { display: flex; align-items: center; gap: 10px; color: #9aaa9e; margin: 22px 0 14px; }.auth-divider:before, .auth-divider:after { content: ''; height: 1px; background: #e4ece5; flex: 1; }
 .google-button { width: 100%; border: 1px solid #d7e5da; background: white; border-radius: 10px; padding: 12px; font-weight: 700; color: #345c48; cursor: pointer; }.google-button strong { color: #4285f4; margin-right: 9px; font-size: 1.1rem; }.auth-switch { text-align: center; color: #718477; font-size: .9rem; margin: 21px 0 8px; }.auth-switch button { border: 0; background: transparent; color: #18734a; font-weight: 800; cursor: pointer; }.auth-note { display: block; text-align: center; color: #9aaa9e; line-height: 1.4; }
 @media (max-width: 800px) { .welcome-hero { grid-template-columns: 1fr; margin-top: 10px; gap: 30px; }.welcome-copy h1 { font-size: 3rem; }.welcome-features { grid-template-columns: 1fr; }.welcome-nav { padding: 20px; }.welcome-hero { padding: 20px; }.welcome-stat { left: 12px; }.auth-card { padding: 28px 22px; }.auth-back { left: 12px; top: 12px; } }
+
+/* AgroNexus palette tokens and shared component theme. */
+:root {
+  --agro-sage: #789B83;
+  --agro-sidebar-sage: #789B83;
+  --agro-off-white: #F7F5EF;
+  --agro-terracotta: #C47A45;
+  --agro-forest: #294C36;
+  --agro-pale-green: #E8EFE3;
+  --agro-mustard: #D4A84F;
+  --agro-ink: #263226;
+  --agro-muted: #5F675B;
+  --agro-sage-tint: #E8EFE3;
+  --agro-sage-border: #D1DAC5;
+  color: var(--agro-ink);
+  background-color: var(--agro-off-white);
+  accent-color: var(--agro-sage);
+}
+
+body,
+.agronexus-app,
+.welcome-page,
+.auth-page,
+.page-viewport {
+  background: var(--agro-off-white);
+  color: var(--agro-ink);
+}
+
+.top-navbar,
+.farmer-profile-pill,
+.google-button {
+  background: var(--agro-off-white);
+  border-color: var(--agro-sage-border);
+}
+
+.wireframe-card,
+.summary-tile,
+.recent-decision-card,
+.welcome-features div,
+.welcome-stat,
+.auth-card {
+  background: var(--agro-pale-green);
+  border-color: var(--agro-sage-border);
+  border-radius: 18px;
+  box-shadow: 0 8px 22px rgba(41, 76, 54, 0.08);
+}
+
+h1,
+h2,
+h3,
+h4,
+.top-navbar-brand strong,
+.tile-main,
+.section-heading,
+.wf-header h1,
+.wf-header-split h1 {
+  color: var(--agro-forest);
+}
+
+.brand-logo {
+  background: var(--agro-sage);
+  color: var(--agro-ink);
+}
+
+.sidebar-menu {
+  background: var(--agro-sidebar-sage);
+  border-color: var(--agro-sage-border);
+}
+
+.sidebar-btn {
+  color: var(--agro-ink);
+}
+
+.sidebar-btn:hover {
+  background: var(--agro-sage-tint);
+  color: var(--agro-ink);
+}
+
+.sidebar-btn.active {
+  background: var(--agro-off-white);
+  color: var(--agro-ink);
+  border-color: var(--agro-sage-border);
+  box-shadow: 0 4px 12px rgba(38, 50, 38, 0.12);
+}
+
+.primary-cta-btn,
+.primary-cta {
+  background: var(--agro-forest);
+  color: var(--agro-off-white);
+  box-shadow: 0 5px 14px rgba(41, 76, 54, 0.2);
+}
+
+.primary-cta-btn:hover:not(:disabled),
+.primary-cta:hover {
+  background: #203D2B;
+}
+
+.secondary-cta-btn,
+.secondary-cta {
+  background: var(--agro-sage-tint);
+  color: var(--agro-ink);
+  border: 1px solid var(--agro-sage-border);
+}
+
+.auto-sync-pill,
+.tag-pill,
+.status-ok-badge,
+.auto-fetched-strip {
+  background: var(--agro-sage-tint);
+  border-color: var(--agro-sage-border);
+  color: var(--agro-ink);
+}
+
+.current-farm-banner {
+  background: var(--agro-sage);
+  color: var(--agro-ink);
+}
+
+.current-farm-banner .cf-line {
+  color: #3F4A3B;
+}
+
+.current-farm-banner .primary-cta-btn {
+  background: var(--agro-off-white);
+  color: var(--agro-forest);
+}
+
+.highlight-kv {
+  border-color: var(--agro-mustard);
+}
+
+.welcome-kicker,
+.auth-switch button,
+.welcome-link,
+.auth-back {
+  color: var(--agro-terracotta);
+}
+
+.wf-field input:focus,
+.wf-field select:focus,
+.wf-field textarea:focus,
+.auth-form input:focus {
+  border-color: var(--agro-terracotta);
+  box-shadow: 0 0 0 3px rgba(196, 122, 69, 0.18);
+}
+
+.primary-cta,
+.primary-cta-btn,
+.secondary-cta,
+.secondary-cta-btn,
+.logout-button,
+.wf-field input,
+.wf-field select,
+.wf-field textarea,
+.auth-form input,
+.google-button {
+  border-radius: 10px;
+}

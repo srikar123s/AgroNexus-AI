@@ -3,17 +3,32 @@ const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 async function request(path, options = {}) {
   const token = localStorage.getItem('agronexus-access-token')
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
   })
   const body = await response.json()
-  if (!response.ok) throw new Error(body.detail || 'Request failed.')
+  if (!response.ok) {
+    const detail = Array.isArray(body.detail)
+      ? body.detail.map((item) => item.msg || item.type || 'Invalid value').join('; ')
+      : body.detail
+    throw new Error(detail || 'Request failed.')
+  }
   return body
 }
 
 export const api = {
   register: async (data) => {
-    const result = await request('/api/auth/register', { method: 'POST', body: JSON.stringify(data) })
+    const payload = {
+      ...data,
+      email: data.email?.trim() || null,
+      username: data.username?.trim() || null,
+      phone: data.phone?.trim() || null,
+    }
+    const result = await request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) })
     if (result.access_token) localStorage.setItem('agronexus-access-token', result.access_token)
     return result
   },
@@ -29,11 +44,12 @@ export const api = {
     request('/api/auth/password-reset/confirm', { method: 'POST', body: JSON.stringify(data) }),
   getWeather: (latitude, longitude) => request(`/api/weather?latitude=${latitude}&longitude=${longitude}`),
   getHealth: () => request('/api/health'),
-  getLocations: (stateName = '', districtName = '', villageName = '') => {
+  getLocations: (stateName = '', districtName = '', villageName = '', blockName = '') => {
     const params = new URLSearchParams()
     if (stateName) params.set('state_name', stateName)
     if (districtName) params.set('district_name', districtName)
     if (villageName) params.set('village_name', villageName)
+    if (blockName) params.set('block_name', blockName)
     const qs = params.toString()
     return request(`/api/locations${qs ? `?${qs}` : ''}`)
   },
@@ -75,6 +91,19 @@ export const api = {
   createFarm: (data) =>
     request('/api/farms', { method: 'POST', body: JSON.stringify(data) }),
   listFarms: () => request('/api/farms'),
+  listOwnedFarms: () => request('/api/farms?owned=true'),
+  listCultivations: (fieldId) => request(`/api/fields/${encodeURIComponent(fieldId)}/cultivations`),
+  getActiveCultivation: (fieldId) =>
+    request(`/api/fields/${encodeURIComponent(fieldId)}/active-cultivation`),
+  getCultivationPlan: (id) => request(`/api/cultivations/${encodeURIComponent(id)}/plan`),
+  startCultivation: (data, key) =>
+    request('/api/cultivations', {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
+    }),
+  logCultivationEvent: (id, data, key) =>
+    request(`/api/cultivations/${encodeURIComponent(id)}/events`, {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
+    }),
   makeDecision: (data) =>
     request('/api/decisions', { method: 'POST', body: JSON.stringify(data) }),
   listDecisions: (farmId = '') =>

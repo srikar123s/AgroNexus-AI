@@ -1,8 +1,65 @@
-# Runtime database created from backend/database/schema.sql
-backend/database/*.db
+# Local environment settings
+.env
+.env.*
+!.env.example
+
+# SQLite databases and transaction files
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+
+# Python environments and caches
 __pycache__/
-# Large datasets
-data/soil-nutrient-analysis.csv
-.venv
-.vscode
-venv
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Raw datasets and weather archives. Keep runtime inputs and small summaries trackable.
+/data/
+/data/soil-nutrient-analysis.csv
+/data/crop_production_history.csv
+/data/raw/
+/data/boundaries/*.GeoJSON
+/data/max_temp/*.GRD
+/data/min_temp/*.GRD
+/data/rainfall/*.nc
+
+# Large generated dataset exports and audits
+/data/processed/crop_climate_integrated_2000_2015.csv
+/data/processed/crop_records_district_matched.csv
+/data/processed/soil_category_counts_by_location.csv
+/data/processed/soil_category_totals_by_location.csv
+/data/processed/soil_location_nutrient_totals_audit.csv
+/data/processed/soil_total_consistency_audit.csv
+/data/processed/soil_total_consistency_detailed.csv
+/backend/crop_recommendation/data/agronexus_village_soil_level_aggregates_v4.csv
+
+# Trained model binaries
+/models/*.pt
+/models/*.pth
+/models/*.onnx
+/models/*.safetensors
+
+# Local project files and generated review exports
+/.vscode/
+/unwanted/
+/project-file-inventory.txt
+/AgroNexus_AI_Review_Package.zip
+/AgroNexus_AI_Review_Package_*.zip
+/docs
+/tests/*
+!/tests/test_crop_recommendation.py
+/scripts/
+/docs/
+/reports/
+

@@ -1,0 +1,53 @@
+{
+  "version": "reviewed-starter-v1",
+  "entries": [
+    {
+      "state": "Uttar Pradesh",
+      "current": "Prayagraj",
+      "historical": ["Allahabad"],
+      "effective_date": "2018-10-18",
+      "change": "rename",
+      "source": "https://cdnbbsr.s3waas.gov.in/s30f46c64b74a6c964c674853a89796c8e/uploads/2025/02/202502192002212955.pdf#page=2"
+    },
+    {
+      "state": "Andhra Pradesh",
+      "current": "Kakinada",
+      "historical": ["East Godavari"],
+      "effective_date": "2022-04-04",
+      "change": "split",
+      "source": "https://kakinada.ap.gov.in/about-district/history/"
+    },
+    {
+      "state": "Andhra Pradesh",
+      "current": "East Godavari",
+      "historical": ["East Godavari"],
+      "effective_date": "2022-04-04",
+      "change": "boundary_change",
+      "source": "https://kakinada.ap.gov.in/about-district/history/"
+    },
+    {
+      "state": "Andhra Pradesh",
+      "current": "Alluri Sitharama Raju",
+      "historical": ["Visakhapatnam", "East Godavari"],
+      "effective_date": "2022-04-04",
+      "change": "split",
+      "source": "https://allurisitharamaraju.ap.gov.in/history/"
+    },
+    {
+      "state": "Andhra Pradesh",
+      "current": "Alluri Sitharama Raju",
+      "historical": ["Alluri Sitharama Raju"],
+      "effective_date": "2025-12-31",
+      "change": "boundary_change",
+      "source": "https://allurisitharamaraju.ap.gov.in/history/"
+    },
+    {
+      "state": "Andhra Pradesh",
+      "current": "Polavaram",
+      "historical": ["Alluri Sitharama Raju"],
+      "effective_date": "2025-12-31",
+      "change": "split",
+      "source": "https://allurisitharamaraju.ap.gov.in/history/"
+    }
+  ]
+}

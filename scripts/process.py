@@ -1,380 +1,191 @@
+
+import geopandas as gpd
 import pandas as pd
-import os
+import re
+import unicodedata
 
-# ============================================================
-# FILE PATHS
-# ============================================================
+BOUNDARY_FILE = "data/boundaries/district_nwic.GeoJSON"
+CROP_FILE = "data/processed/crop_production_cleaned.csv"
 
-INPUT_FILE = r"C:\Users\srikar\OneDrive\Desktop\all projects\AgroNexus-AI\data\processed\South_India_Soil_Nutrient_Analysis.csv"
+def normalize(value):
+    if pd.isna(value):
+        return ""
+    value = unicodedata.normalize("NFKD", str(value))
+    value = value.encode("ascii", "ignore").decode("ascii")
+    value = value.lower().strip()
+    value = re.sub(r"[^a-z0-9]+", " ", value)
+    return " ".join(value.split())
 
-OUTPUT_FILE = r"C:\Users\srikar\OneDrive\Desktop\all projects\AgroNexus-AI\data\processed\South_India_Soil_Profiles.csv"
+print("Loading datasets...")
+boundaries = gpd.read_file(BOUNDARY_FILE)
+crops = pd.read_csv(CROP_FILE, low_memory=False)
 
-SUMMARY_FILE = r"C:\Users\srikar\OneDrive\Desktop\all projects\AgroNexus-AI\data\processed\South_India_Soil_Coverage.csv"
+print("Crop records:", len(crops))
+print("Boundary features:", len(boundaries))
 
+# Standardize names without changing the original data
+boundaries["state_key"] = boundaries["state_name"].map(normalize)
+boundaries["district_key"] = boundaries["district"].map(normalize)
 
-# ============================================================
-# LOCATION COLUMNS
-# ============================================================
+crops["state_key"] = crops["State_Name"].map(normalize)
+crops["district_key"] = crops["District_Name"].map(normalize)
 
-LOCATION_COLUMNS = [
-    "state_name",
-    "district_name",
-    "block_name",
-    "village_name",
-    "year"
+# Handle known state/territory naming differences
+state_aliases = {
+    "orissa": "odisha",
+    "uttaranchal": "uttarakhand",
+    "arunachal pradesh": "arunachal pradesh",
+    "arunanchal pradesh": "arunachal pradesh",
+    "andaman nicobar islands": "andaman nicobar island",
+    "andaman nicobar island": "andaman nicobar island",
+    "pondicherry": "puducherry",
+    "nct of delhi": "delhi",
+    "andaman and nicobar islands": "andaman nicobar island",
+"jammu and kashmir": "jammu kashmir",
+}
+district_aliases = {
+    "gurgaon": "gurugram",
+    "hoshangabad": "narmadapuram",
+    "allahabad": "prayagraj",
+    "belgaum": "belagavi",
+    "bellary": "ballari",
+    "gulbarga": "kalaburagi",
+    "mysore": "mysuru",
+    "shimoga": "shivamogga",
+    "tumkur": "tumakuru",
+    "chikmagalur": "chikkamagaluru",
+    "dakshin kannad": "dakshina kannada",
+    "uttar kannad": "uttara kannada",
+    "faizabad": "ayodhya",
+    "rangareddi": "rangareddy",
+}
+def normalize_state(key):
+    return state_aliases.get(key, key)
+
+boundaries["state_key"] = boundaries["state_key"].map(normalize_state)
+crops["state_key"] = crops["state_key"].map(normalize_state)
+crops["district_key"] = crops["district_key"].replace(district_aliases)
+boundaries["district_key"] = boundaries["district_key"].replace(district_aliases)
+
+boundary_pairs = boundaries[
+    ["state_key", "district_key"]
+].drop_duplicates()
+
+crop_pairs = crops[
+    ["state_key", "district_key"]
+].drop_duplicates()
+
+checked = crop_pairs.merge(
+    boundary_pairs,
+    on=["state_key", "district_key"],
+    how="left",
+    indicator=True
+)
+
+matched = checked["_merge"].eq("both")
+
+# Audit the impact of unmatched districts on crop records
+unmatched_pairs = checked.loc[
+    checked["_merge"] != "both",
+    ["state_key", "district_key"]
 ]
 
-
-# ============================================================
-# READ DATA
-# ============================================================
-
-print("Reading South India soil data...")
-
-df = pd.read_csv(INPUT_FILE)
-
-print(f"Total rows loaded: {len(df):,}")
-
-
-# ============================================================
-# SHOW BASIC INFORMATION
-# ============================================================
-
-print("\nColumns:")
-print(df.columns.tolist())
-
-print("\nNutrient names:")
-print(df["nutrient_name"].value_counts())
-
-
-# ============================================================
-# CREATE NUTRIENT STATUS COLUMNS
-# ============================================================
-
-# We DON'T convert the values into fake numeric N/P/K values.
-#
-# Instead, we preserve the nutrient category counts:
-#
-# Nitrogen → Low / Medium / High
-# Phosphorus → Low / Medium / High
-# Potassium → Low / Medium / High
-# pH → Acidic / Neutral / Alkaline
-
-
-# ============================================================
-# PIVOT DATA
-# ============================================================
-
-print("\nCreating location-level profiles...")
-
-profile = df.pivot_table(
-    index=LOCATION_COLUMNS,
-    columns=["nutrient_name", "nutrient_level"],
-    values="value",
-    aggfunc="sum",
-    fill_value=0
+record_counts = (
+    crops.groupby(["state_key", "district_key"])
+    .agg(
+        crop_records=("Crop", "size"),
+        first_year=("Crop_Year", "min"),
+        last_year=("Crop_Year", "max"),
+        crop_types=("Crop", "nunique"),
+    )
+    .reset_index()
 )
 
+# Calculate record-level matching coverage
+pair_status = checked[
+    ["state_key", "district_key", "_merge"]
+].copy()
 
-# ============================================================
-# FLATTEN COLUMN NAMES
-# ============================================================
-
-profile.columns = [
-    f"{nutrient}_{level}"
-    .replace(" ", "_")
-    .replace("-", "_")
-    .lower()
-    for nutrient, level in profile.columns
-]
-
-
-profile = profile.reset_index()
-
-
-# ============================================================
-# EXPECTED CATEGORIES
-# ============================================================
-
-expected_columns = [
-    "nitrogen_low",
-    "nitrogen_medium",
-    "nitrogen_high",
-
-    "phosphorus_low",
-    "phosphorus_medium",
-    "phosphorus_high",
-
-    "potassium_low",
-    "potassium_medium",
-    "potassium_high",
-
-    "soil_ph_acidic",
-    "soil_ph_neutral",
-    "soil_ph_alkaline"
-]
-
-
-# Add missing columns if a category doesn't exist
-for column in expected_columns:
-
-    if column not in profile.columns:
-        profile[column] = 0
-
-
-# ============================================================
-# DETERMINE DOMINANT SOIL STATUS
-# ============================================================
-
-def get_status(row, columns):
-
-    values = row[columns]
-
-    if values.sum() == 0:
-        return "Unknown"
-
-    return values.idxmax().split("_")[-1].title()
-
-
-profile["N_status"] = profile.apply(
-    lambda row: get_status(
-        row,
-        [
-            "nitrogen_low",
-            "nitrogen_medium",
-            "nitrogen_high"
-        ]
-    ),
-    axis=1
+crop_audit = crops.merge(
+    pair_status,
+    on=["state_key", "district_key"],
+    how="left",
+    validate="many_to_one"
 )
 
+matched_records = crop_audit["_merge"].eq("both")
 
-profile["P_status"] = profile.apply(
-    lambda row: get_status(
-        row,
-        [
-            "phosphorus_low",
-            "phosphorus_medium",
-            "phosphorus_high"
-        ]
-    ),
-    axis=1
+print("\n--- Record-level matching coverage ---")
+print("Total crop records:", len(crop_audit))
+print("Records with matched district:", int(matched_records.sum()))
+print("Records needing boundary review:", int((~matched_records).sum()))
+print(
+    "Record match percentage:",
+    round(matched_records.mean() * 100, 2), "%"
 )
 
+# Save separate audit files; do not overwrite original data
+output_dir = "data/processed"
 
-profile["K_status"] = profile.apply(
-    lambda row: get_status(
-        row,
-        [
-            "potassium_low",
-            "potassium_medium",
-            "potassium_high"
-        ]
-    ),
-    axis=1
-)
-
-
-profile["pH_status"] = profile.apply(
-    lambda row: get_status(
-        row,
-        [
-            "soil_ph_acidic",
-            "soil_ph_neutral",
-            "soil_ph_alkaline"
-        ]
-    ),
-    axis=1
-)
-
-
-# ============================================================
-# CALCULATE CONFIDENCE
-# ============================================================
-
-def calculate_confidence(row, columns):
-
-    total = row[columns].sum()
-
-    if total == 0:
-        return 0
-
-    return round(row[columns].max() / total, 4)
-
-
-profile["N_confidence"] = profile.apply(
-    lambda row: calculate_confidence(
-        row,
-        [
-            "nitrogen_low",
-            "nitrogen_medium",
-            "nitrogen_high"
-        ]
-    ),
-    axis=1
-)
-
-
-profile["P_confidence"] = profile.apply(
-    lambda row: calculate_confidence(
-        row,
-        [
-            "phosphorus_low",
-            "phosphorus_medium",
-            "phosphorus_high"
-        ]
-    ),
-    axis=1
-)
-
-
-profile["K_confidence"] = profile.apply(
-    lambda row: calculate_confidence(
-        row,
-        [
-            "potassium_low",
-            "potassium_medium",
-            "potassium_high"
-        ]
-    ),
-    axis=1
-)
-
-
-profile["pH_confidence"] = profile.apply(
-    lambda row: calculate_confidence(
-        row,
-        [
-            "soil_ph_acidic",
-            "soil_ph_neutral",
-            "soil_ph_alkaline"
-        ]
-    ),
-    axis=1
-)
-
-
-# ============================================================
-# CHECK COMPLETE PROFILES
-# ============================================================
-
-profile["complete_soil_profile"] = (
-    (profile["N_status"] != "Unknown")
-    &
-    (profile["P_status"] != "Unknown")
-    &
-    (profile["K_status"] != "Unknown")
-    &
-    (profile["pH_status"] != "Unknown")
-)
-
-
-# ============================================================
-# SAVE CLEAN PROFILE DATASET
-# ============================================================
-
-profile.to_csv(
-    OUTPUT_FILE,
+crop_audit.loc[matched_records].drop(
+    columns="_merge"
+).to_csv(
+    f"{output_dir}/crop_records_district_matched.csv",
     index=False
 )
 
-
-# ============================================================
-# CREATE STATE COVERAGE SUMMARY
-# ============================================================
-
-summary = []
-
-for state, group in profile.groupby("state_name"):
-
-    total_profiles = len(group)
-
-    complete_profiles = group["complete_soil_profile"].sum()
-
-    summary.append({
-
-        "state": state,
-
-        "total_profiles": total_profiles,
-
-        "complete_profiles": complete_profiles,
-
-        "incomplete_profiles":
-            total_profiles - complete_profiles,
-
-        "districts":
-            group["district_name"].nunique(),
-
-        "blocks":
-            group["block_name"].nunique(),
-
-        "villages":
-            group["village_name"].nunique(),
-
-        "years":
-            ", ".join(
-                sorted(
-                    group["year"]
-                    .dropna()
-                    .astype(str)
-                    .unique()
-                )
-            ),
-
-        "complete_profile_percentage":
-            round(
-                complete_profiles /
-                total_profiles * 100,
-                2
-            )
-            if total_profiles > 0
-            else 0
-    })
-
-
-summary_df = pd.DataFrame(summary)
-
-
-# ============================================================
-# SAVE SUMMARY
-# ============================================================
-
-summary_df.to_csv(
-    SUMMARY_FILE,
+crop_audit.loc[~matched_records].drop(
+    columns="_merge"
+).to_csv(
+    f"{output_dir}/crop_records_needing_boundary_review.csv",
     index=False
 )
 
+print("\nSaved:")
+print(f"{output_dir}/crop_records_district_matched.csv")
+print(f"{output_dir}/crop_records_needing_boundary_review.csv")
 
-# ============================================================
-# FINAL REPORT
-# ============================================================
+unmatched_report = unmatched_pairs.merge(
+    record_counts,
+    on=["state_key", "district_key"],
+    how="left"
+).sort_values("crop_records", ascending=False)
 
-print("\n==============================================")
-print("SOIL PROFILE PROCESSING COMPLETE")
-print("==============================================")
-
-print(f"\nInput rows:")
-print(f"{len(df):,}")
-
-print("\nLocation-level profiles:")
-print(f"{len(profile):,}")
-
-print("\nComplete N + P + K + pH profiles:")
-print(
-    f"{profile['complete_soil_profile'].sum():,}"
+unmatched_report.to_csv(
+    "data/processed/unmatched_district_audit.csv",
+    index=False
 )
 
-print("\nState coverage:")
+print("\n--- Impact of unmatched districts ---")
+print("Unmatched district pairs:", len(unmatched_report))
 print(
-    summary_df.to_string(index=False)
+    "Crop records affected:",
+    int(unmatched_report["crop_records"].sum())
+)
+print("\nLargest unmatched districts by record count:")
+print(unmatched_report.head(15).to_string(index=False))
+print("\nSaved: data/processed/unmatched_district_audit.csv")
+
+print("\n--- District matching summary ---")
+print("Unique state-district pairs in crop data:", len(checked))
+print("Matched pairs:", int(matched.sum()))
+print("Unmatched pairs:", int((~matched).sum()))
+print("Match percentage:", round(matched.mean() * 100, 2), "%")
+
+print("\n--- Unmatched state-district pairs (first 60) ---")
+print(
+    checked.loc[~matched, ["state_key", "district_key"]]
+    .sort_values(["state_key", "district_key"])
+    .head(60)
+    .to_string(index=False)
 )
 
-print("\n----------------------------------------------")
+print("\n--- Duplicate district names across states ---")
+duplicate_names = (
+    boundaries.groupby("district_key")["state_key"]
+    .nunique()
+)
+print("District names appearing in multiple states:",
+      int((duplicate_names > 1).sum()))
 
-print("Profile file:")
-print(OUTPUT_FILE)
-
-print("\nCoverage file:")
-print(SUMMARY_FILE)
-
-print("\n==============================================")
+print("\nCheck complete. No input files were modified.")

@@ -1,0 +1,110 @@
+[
+  {
+    "crop_id": "tomato",
+    "state": "Kerala",
+    "version": "tomato-kerala-kau-reference-1",
+    "sources": [
+      {
+        "title": "Kerala Agricultural University · Tomato crop guide",
+        "url": "https://old.celkau.in/Crops/Vegetables/Tomato/tomato.aspx"
+      },
+      {
+        "title": "Kerala Agricultural University · Land preparation and planting",
+        "url": "https://www.celkau.in/Crops/Vegetables/tomato/landplant.php"
+      }
+    ],
+    "sections": [
+      {
+        "title": "Growing requirements",
+        "text": "Tomato grows in warm conditions and benefits from well-drained soil. Consider the previous crop when choosing the plot, since tomato, chilli and brinjal can share pests and diseases."
+      },
+      {
+        "title": "Land preparation",
+        "text": "Prepare a workable seedbed and check that water can drain from the planting area before laying out beds or rows."
+      },
+      {
+        "title": "Seed and sowing",
+        "text": "Start with suitable seed or healthy nursery transplants. Record whether the planting date refers to nursery sowing or field transplanting."
+      },
+      {
+        "title": "Irrigation and nutrients",
+        "text": "Check moisture around the roots, particularly during flowering and fruit development. Use a plot soil test and local advice to determine inputs. This guide supplies no water volume or fertilizer dose."
+      },
+      {
+        "title": "Weeds, pests and disease",
+        "text": "Check young plantings for weed competition. During field rounds, inspect leaves and fruit for insects, discoloration or damage and log changes. Ask for local diagnosis when signs are uncertain."
+      },
+      {
+        "title": "Harvesting",
+        "text": "Match picking maturity to the variety, intended use and transport needs. Record actual pick dates and observations in the diary."
+      }
+    ],
+    "stages": [
+      {
+        "id": "preparation",
+        "label": "Site and bed preparation"
+      },
+      {
+        "id": "nursery",
+        "label": "Nursery and seedlings"
+      },
+      {
+        "id": "establishment",
+        "label": "Transplant and establishment"
+      },
+      {
+        "id": "vegetative",
+        "label": "Vegetative growth"
+      },
+      {
+        "id": "flowering",
+        "label": "Flowering and fruit set"
+      },
+      {
+        "id": "fruiting",
+        "label": "Fruit development"
+      },
+      {
+        "id": "harvest",
+        "label": "Harvest"
+      }
+    ],
+    "tasks": [
+      {
+        "id": "check-drainage",
+        "stage": "preparation",
+        "label": "Check drainage and record the previous crop"
+      },
+      {
+        "id": "check-seedlings",
+        "stage": "nursery",
+        "label": "Record seed source and inspect seedlings"
+      },
+      {
+        "id": "record-establishment",
+        "stage": "establishment",
+        "label": "Check establishment and note poorly established plants"
+      },
+      {
+        "id": "scout-vegetative",
+        "stage": "vegetative",
+        "label": "Check weeds, leaf condition and support needs"
+      },
+      {
+        "id": "check-flowering",
+        "stage": "flowering",
+        "label": "Observe flowering and check root-zone moisture"
+      },
+      {
+        "id": "scout-fruit",
+        "stage": "fruiting",
+        "label": "Check fruit condition and log any change"
+      },
+      {
+        "id": "record-picking",
+        "stage": "harvest",
+        "label": "Check picking maturity for the intended use"
+      }
+    ]
+  }
+]

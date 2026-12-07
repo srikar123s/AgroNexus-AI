@@ -21,7 +21,11 @@ DATABASE_URL = setting("DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'database' / '
 AUTH_MODE = setting("AUTH_MODE", "demo").lower()  # demo or required
 # A process-local secret keeps demo auth usable without ever shipping a secret.
 # Hosted/required mode must provide JWT_SECRET explicitly.
-JWT_SECRET = setting("JWT_SECRET") or secrets.token_urlsafe(48)
+JWT_SECRET = setting("JWT_SECRET") or (
+    "agronexus-local-demo-secret-change-for-hosted-use"
+    if AUTH_MODE != "required"
+    else secrets.token_urlsafe(48)
+)
 JWT_TTL_MINUTES = int(setting("JWT_TTL_MINUTES", "60"))
 RESET_TOKEN_TTL_MINUTES = int(setting("RESET_TOKEN_TTL_MINUTES", "30"))
 RATE_LIMIT_PER_MINUTE = int(setting("RATE_LIMIT_PER_MINUTE", "60"))
@@ -37,6 +41,7 @@ ALLOWED_ORIGINS = [
 
 
 def sqlite_path() -> Path:
-    if DATABASE_URL.startswith("sqlite:///"):
-        return Path(DATABASE_URL.removeprefix("sqlite:///"))
+    url = setting("DATABASE_URL", DATABASE_URL)
+    if url.startswith("sqlite:///"):
+        return Path(url.removeprefix("sqlite:///"))
     return BACKEND_DIR / "database" / "agronexus.db"

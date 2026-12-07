@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import math
+import csv
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from services.weather import get_weather_for_location
 
 try:
     from sklearn.feature_extraction.text import TfidfVectorizer
@@ -31,6 +34,8 @@ CROP_REC_DATA_DIR = BACKEND_DIR / "crop_recommendation" / "data"
 DISTRICT_SOIL_CSV = CROP_REC_DATA_DIR / "agronexus_district_soil_master_v3.csv"
 VILLAGE_SOIL_CSV = CROP_REC_DATA_DIR / "agronexus_village_soil_master_v4.csv"
 ALT_DISTRICT_CSV = BACKEND_DIR / "data" / "agronexus_district_npk_ph_master_2024_25.csv"
+SOIL_LOCATION_CSV = PROJECT_ROOT / "data" / "soil-nutrient-analysis.csv"
+SOIL_LOCATION_INDEX = PROJECT_ROOT / "data" / "processed" / "soil_location_index.json"
 
 
 def now_iso() -> str:
@@ -64,6 +69,7 @@ def haversine_km(
 
 _DISTRICT_DF: pd.DataFrame | None = None
 _VILLAGE_DF: pd.DataFrame | None = None
+_LOCATION_INDEX: dict[str, dict[str, list[str]]] | None = None
 
 
 def _get_district_df() -> pd.DataFrame:
@@ -87,8 +93,63 @@ def _get_village_df() -> pd.DataFrame:
     return _VILLAGE_DF
 
 
+def _location_index() -> dict[str, dict[str, list[str]]]:
+    """Load the state/district/village index derived from the Soil Health Card CSV."""
+    global _LOCATION_INDEX
+    if _LOCATION_INDEX is not None:
+        return _LOCATION_INDEX
+    if SOIL_LOCATION_INDEX.exists():
+        payload = json.loads(SOIL_LOCATION_INDEX.read_text(encoding="utf-8"))
+        source_mtime = SOIL_LOCATION_CSV.stat().st_mtime_ns if SOIL_LOCATION_CSV.exists() else None
+        if payload.get("source_mtime_ns") == source_mtime:
+            _LOCATION_INDEX = payload.get("states", {})
+            return _LOCATION_INDEX
+    if not SOIL_LOCATION_CSV.exists():
+        _LOCATION_INDEX = {}
+        return _LOCATION_INDEX
+    locations: dict[str, dict[str, set[str]]] = {}
+    with SOIL_LOCATION_CSV.open("r", encoding="utf-8-sig", newline="", errors="replace") as source:
+        for row in csv.DictReader(source):
+            state = (row.get("state_name") or "").strip()
+            district = (row.get("district_name") or "").strip()
+            village = (row.get("village_name") or "").strip()
+            if state and district:
+                locations.setdefault(state, {}).setdefault(district, set())
+                if village:
+                    locations[state][district].add(village)
+    _LOCATION_INDEX = {
+        state: {district: sorted(villages) for district, villages in districts.items()}
+        for state, districts in sorted(locations.items())
+    }
+    SOIL_LOCATION_INDEX.parent.mkdir(parents=True, exist_ok=True)
+    SOIL_LOCATION_INDEX.write_text(json.dumps({
+        "source": str(SOIL_LOCATION_CSV),
+        "source_mtime_ns": SOIL_LOCATION_CSV.stat().st_mtime_ns,
+        "states": _LOCATION_INDEX,
+    }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return _LOCATION_INDEX
+
+
 def list_locations(state_name: str | None = None, district_name: str | None = None) -> dict[str, Any]:
-    """Return available South India states, districts, and sample villages from the master soil tables."""
+    """Return all Soil Health Card states, districts, and villages."""
+    index = _location_index()
+    if index:
+        state_lookup = {name.casefold(): name for name in index}
+        selected_state = state_lookup.get((state_name or "").strip().casefold())
+        districts_map = index.get(selected_state, {}) if selected_state else {}
+        district_lookup = {name.casefold(): name for name in districts_map}
+        selected_district = district_lookup.get((district_name or "").strip().casefold())
+        return {
+            "states": sorted(index),
+            "districts": sorted(districts_map),
+            "villages": districts_map.get(selected_district, []) if selected_district else [],
+            "location_source": "data/soil-nutrient-analysis.csv",
+            "location_counts": {
+                "states": len(index),
+                "districts": sum(len(value) for value in index.values()),
+                "villages": sum(len(value) for districts in index.values() for value in districts.values()),
+            },
+        }
     df_dist = _get_district_df()
     if df_dist.empty:
         return {
@@ -131,6 +192,18 @@ def lookup_soil_and_weather_evidence(
     n_status, p_status, k_status, ph_status = "Medium", "Medium", "Medium", "Neutral"
     confidence = 0.82
     source_level = "default_regional_baseline"
+    soil_measurements: dict[str, dict[str, Any] | None] = {
+        "N": None, "P": None, "K": None, "pH": None
+    }
+
+    def evidence_value(row: pd.Series, prefix: str, level_key: str) -> dict[str, Any]:
+        return {
+            "status": str(row.get(level_key, "Unavailable")).title(),
+            "dominant_category_percent": float(row.get(f"{prefix}_dominance_pct", 0) or 0),
+            "sample_count": int(row.get(f"{prefix}_row_count", 0) or 0),
+            "value_is_concentration": False,
+            "interpretation": "dominant soil-category share from Soil Health Card samples",
+        }
 
     df_vil = _get_village_df()
     if not df_vil.empty and village_name and "village_name" in df_vil.columns:
@@ -141,10 +214,16 @@ def lookup_soil_and_weather_evidence(
                 match = d_match
         if not match.empty:
             row = match.iloc[0]
-            n_status = str(row.get("N_status", row.get("n_status", "Medium"))).title()
-            p_status = str(row.get("P_status", row.get("p_status", "Medium"))).title()
-            k_status = str(row.get("K_status", row.get("k_status", "Medium"))).title()
-            ph_status = str(row.get("pH_status", row.get("ph_status", "Neutral"))).title()
+            n_status = str(row.get("N_level", row.get("N_status", "Medium"))).title()
+            p_status = str(row.get("P_level", row.get("P_status", "Medium"))).title()
+            k_status = str(row.get("K_level", row.get("K_status", "Medium"))).title()
+            ph_status = str(row.get("pH_level", row.get("pH_status", "Neutral"))).title()
+            soil_measurements = {
+                "N": evidence_value(row, "N", "N_level"),
+                "P": evidence_value(row, "P", "P_level"),
+                "K": evidence_value(row, "K", "K_level"),
+                "pH": evidence_value(row, "pH", "pH_level"),
+            }
             confidence = float(row.get("N_confidence", row.get("soil_confidence", 0.88)) or 0.88)
             source_level = "village_soil_master_v4"
 
@@ -154,10 +233,16 @@ def lookup_soil_and_weather_evidence(
             match = df_dist[df_dist["district_name"].astype(str).str.lower() == district_name.strip().lower()]
             if not match.empty:
                 row = match.iloc[0]
-                n_status = str(row.get("N_status", row.get("n_status", "Medium"))).title()
-                p_status = str(row.get("P_status", row.get("p_status", "Medium"))).title()
-                k_status = str(row.get("K_status", row.get("k_status", "Medium"))).title()
-                ph_status = str(row.get("pH_status", row.get("ph_status", "Neutral"))).title()
+                n_status = str(row.get("N_level", row.get("N_status", "Medium"))).title()
+                p_status = str(row.get("P_level", row.get("P_status", "Medium"))).title()
+                k_status = str(row.get("K_level", row.get("K_status", "Medium"))).title()
+                ph_status = str(row.get("pH_level", row.get("pH_status", "Neutral"))).title()
+                soil_measurements = {
+                    "N": evidence_value(row, "N", "N_level"),
+                    "P": evidence_value(row, "P", "P_level"),
+                    "K": evidence_value(row, "K", "K_level"),
+                    "pH": evidence_value(row, "pH", "pH_level"),
+                }
                 confidence = float(row.get("N_confidence", row.get("soil_confidence", 0.84)) or 0.84)
                 source_level = "district_soil_master_v3"
 
@@ -167,7 +252,27 @@ def lookup_soil_and_weather_evidence(
         3,
     )
 
-    # Automatic regional weather & microclimate lookup by state/district
+    # Prefer geocoded live weather; retain the bounded regional fallback if access fails.
+    live_weather = get_weather_for_location(state_name, district_name, village_name)
+    if live_weather:
+        return {
+            "source_level": source_level,
+            "n_status": n_status,
+            "p_status": p_status,
+            "k_status": k_status,
+            "ph_status": ph_status,
+            "soil_measurements": soil_measurements,
+            "soil_value_note": "Numbers are Soil Health Card category shares and sample counts, not nutrient concentrations.",
+            "soil_fertility": fertility_index,
+            "soil_confidence": round(float(confidence), 3),
+            "temperature": live_weather.get("temperature"),
+            "air_humidity": live_weather.get("humidity"),
+            "rain_probability": live_weather.get("rain_probability"),
+            "weather_condition": "Live Open-Meteo observation/forecast",
+            "weather": live_weather,
+        }
+
+    # Automatic regional weather & microclimate fallback by state/district
     state_key = (state_name or "Kerala").strip().lower()
     dist_key = (district_name or "Wayanad").strip().lower()
     regional_weather_map = {
@@ -193,6 +298,8 @@ def lookup_soil_and_weather_evidence(
         "p_status": p_status,
         "k_status": k_status,
         "ph_status": ph_status,
+        "soil_measurements": soil_measurements,
+        "soil_value_note": "Numbers are Soil Health Card category shares and sample counts, not nutrient concentrations.",
         "soil_fertility": fertility_index,
         "soil_confidence": round(float(confidence), 3),
         "temperature": temperature,
@@ -213,12 +320,32 @@ def recommend_top_crops_and_plan(
     crop_stage: str = "flowering",
     budget: float = 50000.0,
     season: str = "Kharif",
+    soil_ph: float | None = None,
+    nitrogen: float | None = None,
+    phosphorus: float | None = None,
+    potassium: float | None = None,
+    temperature: float | None = None,
+    rainfall: float | None = None,
 ) -> dict[str, Any]:
-    """
-    Automatically recommend the Top 3 crops for the farm's dataset soil profile + weather + water source + budget + season,
-    and compute the complete 6-Part Crop Management Plan (Overview, Stage-by-Stage Growing Plan, Resource Requirements,
-    Crop Calendar, What to Monitor / ERP Connection, and Risk & Prevention).
-    """
+    """Compatibility entry point for the seasonal crop screening response."""
+    from crop_recommendation.india_recommender import recommend_crops
+
+    return recommend_crops(
+        state_name=state_name,
+        district_name=district_name,
+        village_name=village_name,
+        water_source=water_source,
+        area_hectares=area_hectares,
+        budget=budget,
+        season=season,
+        soil_ph=soil_ph,
+        nitrogen=nitrogen,
+        phosphorus=phosphorus,
+        potassium=potassium,
+        temperature=temperature,
+        rainfall=rainfall,
+    )
+
     env = lookup_soil_and_weather_evidence(state_name, district_name, village_name)
     soil_t = (soil_type or "loamy").strip().lower()
     water_s = (water_source or "borewell").strip().lower()
