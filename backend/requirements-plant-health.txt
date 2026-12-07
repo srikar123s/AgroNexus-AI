@@ -1,0 +1,4 @@
+# Install alongside requirements.txt on servers that run crop photo checks.
+Pillow>=10.4
+torch>=2.6
+ultralytics>=8.4.230,<8.5

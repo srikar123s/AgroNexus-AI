@@ -171,6 +171,10 @@ def test_farmer_crop_endpoint_requires_four_inputs_and_converts_acres(tmp_path, 
         assert crop["location"]["village"] is None
         assert crop["feasibility"]["area_hectares"] == pytest.approx(0.80937128448)
         assert crop["feasibility"]["budget_inr"] == 0
+        unknown_budget = client.post("/api/crops/recommendations", json={**values, "budget": None})
+        assert unknown_budget.status_code == 200, unknown_budget.text
+        assert unknown_budget.json()["recommendations"] == crop["recommendations"]
+        assert unknown_budget.json()["feasibility"]["budget_inr"] is None
         for invalid in ({"area_acres": 0}, {"budget": -1}, {"soil_ph": 6.5}, {"district_name": "  "}):
             assert client.post("/api/crops/recommendations", json={**values, **invalid}).status_code == 422
         assert client.post("/api/crops/recommendations", json={k: v for k, v in values.items() if k != "budget"}).status_code == 422

@@ -73,6 +73,7 @@ progress::-moz-progress-bar { background: #45785a; border-radius: 12px; }
 .toolbar-title { font-size: .88rem; font-weight: 700; color: #4a5c4e; }
 .field-picker { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; max-width: min(100%, 365px); padding-left: 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--green); }
 .field-picker select { border: 0; background: transparent; margin: 0; min-height: 37px; padding: 5px 23px 5px 0; text-overflow: ellipsis; }
+.field-picker-label { font-size: .82rem; font-weight: 700; white-space: nowrap; }
 .mobile-signout { display: none; }
 .workspace { margin-inline: auto; width: min(100%, 1360px); padding: 31px clamp(22px, 3vw, 45px) 52px; }
 .page-stack { display: grid; gap: 19px; }
@@ -99,6 +100,10 @@ progress::-moz-progress-bar { background: #45785a; border-radius: 12px; }
 .farm-hero h2 { font: 400 clamp(2.18rem, 4.1vw, 4.08rem)/1.01 Georgia, serif; letter-spacing: -.052em; text-wrap: balance; }
 .farm-hero p { max-width: 37ch; color: #e1ecdf; font-size: .96rem; }
 .farm-hero .btn { margin-top: 3px; }
+.hero-link { color: white; text-decoration: underline; text-underline-offset: 4px; }
+.first-season ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px 26px; margin: 12px 0 0; padding-inline-start: 22px; }
+.first-season li::marker { color: var(--green); font-weight: 750; }
+.first-season li > span { display: block; color: var(--muted); margin-top: 3px; }
 .overview-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 17px; }
 .overview-panel, .field-summary { display: grid; align-content: start; gap: 13px; }
 .overview-panel p, .field-summary p { font-size: .94rem; }
@@ -122,12 +127,15 @@ input::placeholder { color: #69796b; }
 input:disabled, select:disabled { background: #f4f6f2; color: #596959; }
 textarea { min-height: 92px; resize: vertical; }
 .fields-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 17px; align-items: start; }
+.field-form:only-child { grid-column: 1 / -1; width: min(100%, 740px); }
 .field-coordinates { padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; }
 summary { font-weight: 650; color: var(--green); }
-.field-coordinates .form-grid, .field-coordinates .text-button { margin-top: 12px; }
+.field-coordinates .form-grid, .field-coordinates .text-button, .field-coordinates > label { margin-top: 12px; }
+.field-coordinates .field-help { margin-top: 8px; }
+.field-help { font-size: .87rem; font-weight: 450; color: var(--muted); }
 .saved-fields { display: grid; gap: 11px; }
 .field-row { display: flex; justify-content: space-between; align-items: center; gap: 9px; width: 100%; padding: 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--green-dark); text-align: left; }
-.field-row[aria-pressed="true"], .field-row:hover { background: #eef4eb; border-color: #bdcebd; }
+.field-row[aria-current="true"], .field-row:hover { background: #eef4eb; border-color: #bdcebd; }
 .field-row small { display: block; color: var(--muted); }
 .crop-search { display: grid; grid-template-columns: 1fr minmax(130px, 190px) auto; gap: 10px 15px; align-items: end; }
 .crop-search p { color: var(--muted); margin-top: 4px; }
@@ -137,13 +145,12 @@ summary { font-weight: 650; color: var(--green); }
 .crop-results-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
 .crop-card { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .crop-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.crop-rank { color: var(--muted); font-size: .81rem; font-weight: 650; }
+.crop-rank { color: var(--muted); font-size: .81rem; font-weight: 650; text-align: right; }
 .crop-card h3 { font-size: 1.26rem; }
-.crop-score { display: flex; gap: 8px; align-items: baseline; color: var(--green); }
-.crop-score strong { font-size: 1.58rem; letter-spacing: -.045em; }
-.crop-card p, .crop-card details, .crop-card .crop-score span { color: var(--muted); font-size: .88rem; }
+.crop-card p, .crop-card details { color: var(--muted); font-size: .88rem; }
 .crop-card .btn { margin-top: auto; justify-content: space-between; text-align: left; }
 .crop-card details ul { padding-inline-start: 18px; }
+.crop-card details .coverage { margin-top: 8px; }
 .crop-card details li + li { margin-top: 4px; }
 .coverage { color: var(--muted); display: grid; grid-template-columns: 1fr auto; gap: 5px; font-size: .8rem; }
 .coverage progress { grid-column: span 2; }
@@ -171,9 +178,12 @@ summary { font-weight: 650; color: var(--green); }
 .guidance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .guidance-grid article { background: #f4f7f1; padding: 13px; border-radius: 9px; }
 .guidance-grid p, .guidance-sources a { display: block; margin-top: 5px; color: var(--muted); }
-.research-form { display: grid; grid-template-columns: 125px 140px auto; justify-content: start; align-items: end; gap: 12px; }
-.benchmark-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.table-scroll { overflow: auto; }
+.plant-photo-form { max-width: 680px; }
+.plant-photo { display: block; width: 100%; max-height: 355px; object-fit: contain; background: var(--soft); border-radius: 10px; }
+.plant-findings { margin: 0; padding-inline-start: 21px; }
+.activity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 13px; margin: 0; }
+.activity-grid div { background: var(--soft); border-radius: 10px; padding: 12px; }
+.activity-grid dd { font-size: 1.5rem; font-weight: 700; margin: 4px 0 0; }
 table { border-collapse: collapse; width: 100%; text-align: left; font-size: .88rem; }
 th, td { padding: 9px 10px; border-bottom: 1px solid var(--line); }
 thead { background: #edf3ea; }
@@ -212,14 +222,16 @@ td { white-space: nowrap; }
   .app-shell { display: block; }
   .sidebar { position: static; height: auto; gap: 13px; padding: 12px 12px 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .sidebar .brand { margin-inline: 2px; }
-  .sidebar nav { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-  .sidebar nav a { justify-content: center; flex-direction: column; gap: 4px; padding: 6px 3px; min-height: 46px; text-align: center; line-height: 1.15; font-size: clamp(.65rem, 2vw, .82rem); }
+  .sidebar nav { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .sidebar nav a { justify-content: center; flex-direction: column; gap: 4px; padding: 6px 3px; min-height: 49px; text-align: center; line-height: 1.15; font-size: .82rem; }
   .sidebar-account { display: none; }
   .mobile-signout { display: grid; margin-left: auto; }
   .toolbar { min-height: 51px; padding: 5px 14px; }
   .toolbar-title { display: none; }
   .field-picker { max-width: calc(100% - 52px); }
   .workspace { padding: 21px 14px 32px; }
+  .btn, .section-selector button, .icon-button { min-height: 44px; }
+  .text-button { min-height: 38px; }
   .farm-hero { min-height: 257px; }
   .farm-hero::after { background: linear-gradient(90deg, #143629 9%, #143629ee 42%, #14362956 85%); }
   .farm-hero-content { max-width: min(100%, 550px); }
@@ -233,16 +245,15 @@ td { white-space: nowrap; }
 
 @media (max-width: 570px) {
   .page-heading { align-items: flex-start; flex-direction: column; gap: 8px; }
-  .page-heading > .btn { display: none; }
   .panel { padding: 14px; }
-  .overview-grid, .fields-layout, .crop-results-grid, .guidance-grid, .welcome-features { grid-template-columns: 1fr; gap: 11px; }
+  .overview-grid, .fields-layout, .crop-results-grid, .guidance-grid, .welcome-features, .first-season ol { grid-template-columns: 1fr; gap: 11px; }
+  .saved-fields { grid-row: 1; }
   .crop-search { grid-template-columns: 1fr 1fr; }
   .crop-search > div:first-child { grid-column: 1 / -1; }
   .crop-search > .btn { padding-inline: 8px; }
   .season-summary { flex-wrap: wrap; }
   .season-summary > div { flex-basis: calc(100% - 56px); }
-  .research-form { grid-template-columns: 1fr 1fr; }
-  .research-form .btn { grid-column: 1 / -1; justify-self: start; }
+  .season-actions { flex-basis: 100%; }
   .welcome-header { min-height: 68px; }
   .welcome-content { padding: 23px; }
   .welcome-content h1 { font-size: clamp(2.55rem, 10.4vw, 3.6rem); }
@@ -253,6 +264,7 @@ td { white-space: nowrap; }
 }
 
 @media (max-width: 370px) {
+  .sidebar nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .form-grid { grid-template-columns: 1fr; }
 }
 

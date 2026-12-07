@@ -6,6 +6,8 @@ AgroNexus helps farmers screen crop options using available district evidence, r
 
 - Crop screening from state, district, budget in INR, and land area in acres. The backend selects the season and loads district evidence automatically.
 - Owned cultivation records, versioned management templates, tasks, and field activity logs. Guidance availability depends on the reviewed template registry.
+- Plant health checks from a camera or uploaded photo, using local models for the crops listed on the Plant health screen.
+- Planting-linked photo findings and next-step advice, with confirmed work and follow-ups saved in the field diary. Activity summarizes the farmer's own records.
 - Coordinate-based weather with provider, timestamp, and cache status, plus soil category lookups and a separate advanced evidence API.
 - Frozen V2 adaptive-research benchmarks, an isolated offline research specification, and a historical cultivation benchmark.
 
@@ -59,7 +61,22 @@ GitHub distributes the code, tests, and existing reference tables. To enable cro
 
 The three workbook and Parquet files remain local while redistribution rights are unverified. If inputs are missing, crop recommendation returns HTTP 503 with the missing paths. The catalog endpoint requires the workbook. The application has no synthetic data fallback for this workflow. Acquisition guidance, schemas and optional training data are documented in the [dataset registry](docs/DATASET_REGISTRY.md).
 
-The crop engine uses screened evidence and historical cultivation records. Its current model gate keeps yield and climate-risk models inactive. Disease ML adapters provide deterministic demo evidence. Experimental model checkpoints are local artifacts and are unnecessary for the normal app startup. [ML integration details](backend/ml/README.md)
+The crop engine uses screened evidence and historical cultivation records. Its current model gate keeps yield and climate-risk models inactive.
+
+To enable Plant health, install the photo-check dependencies into the same environment as the backend, then restart it. Keep the project checkpoints under models/ or set PLANT_HEALTH_MODEL_DIR to the server's model directory.
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements-plant-health.txt
+~~~
+
+The camera uses the browser's permission prompt. Serve the frontend over HTTPS for camera use on a phone. Saved photos can also be uploaded directly. [ML integration details](backend/ml/README.md)
+
+Open **My crop → Check a plant photo** to save the finding against a planting.
+Use **My crop → Next step** to request advice from a saved observation or photo
+finding. After doing the suggested step, confirm it and record how helpful it
+was. The adaptive record measures reported usefulness of monitoring or seeking
+advice. Live evidence-profile weights stay fixed pending validation of real
+field feedback.
 
 ## Validation
 

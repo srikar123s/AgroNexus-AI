@@ -240,13 +240,19 @@ def _scope_value(context: dict[str, Any], name: str) -> Any:
 
 def _relationship_scope_matches(query: dict[str, Any], projection: dict[str, Any]) -> bool:
     """Match stable adaptive scopes while leaving legacy rows globally usable."""
-    for name in ("farm_id", "field_id", "region", "season"):
+    for name in ("farm_id", "field_id", "region", "season", "symptom_trend", "cultivation_id"):
         query_value = _scope_value(query, name)
         row_value = _scope_value(projection, name)
         if query_value not in (None, "") and row_value not in (None, ""):
             if str(query_value).strip().lower() != str(row_value).strip().lower():
                 return False
     return True
+
+
+def _scoped_signature(signature: str, context: dict[str, Any]) -> str:
+    if context.get("cultivation_id"):
+        return f"{signature}|{context['cultivation_id']}|{context.get('symptom_trend', '')}"
+    return signature
 
 
 def _decision_explanation(
@@ -542,7 +548,7 @@ def evaluate_actions(
     crop = normalize_crop(context.get("crop", "Tomato"))
     encoded_7d = encode_7d_context(context)
     vec_7d = vector_from_encoded(encoded_7d)
-    signature = context_signature_from_7d(crop, encoded_7d)
+    signature = _scoped_signature(context_signature_from_7d(crop, encoded_7d), context)
     lambda_weights = compute_dimension_weights(erp_weights, inclusion_floor=inclusion_floor)
 
     budget = float(context.get("budget", context.get("farmer_budget", 0)) or 0)
@@ -554,6 +560,8 @@ def evaluate_actions(
         rules = json.loads(action["applicability_rules_json"] or "{}")
         rejection: list[str] = []
 
+        if rules.get("symptom_trends") and context.get("symptom_trend") not in rules["symptom_trends"]:
+            rejection.append("Watching alone is unsuitable when symptoms are spreading or their progress is unclear.")
         if action["estimated_cost"] and budget > 0 and float(action["estimated_cost"]) > budget:
             rejection.append("Estimated cost exceeds the recorded budget.")
         if rules.get("max_rain_probability") is not None and rain > float(rules["max_rain_probability"]):
@@ -659,6 +667,7 @@ def create_decision(
     enforce_inclusion_floor: bool = True,
     context_aware: bool = True,
     scoring_cfg: ADIEScoringConfig | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
     """
     Execute Phase I of the AgroNexus AI decision pipeline (A0 -> A1 -> A2 -> A3 + DCT-RAG).
@@ -777,7 +786,8 @@ def create_decision(
                 decision_id,
             ),
         )
-        connection.commit()
+        if commit:
+            connection.commit()
         return {
             "decision_id": decision_id,
             "decision_type": decision_type,
@@ -846,7 +856,8 @@ def create_decision(
             decision_id,
         ),
     )
-    connection.commit()
+    if commit:
+        connection.commit()
 
     return {
         "decision_id": decision_id,
@@ -892,6 +903,7 @@ def _update_action_context_relationships_kernel(
     encoded_7d = encode_7d_context(context)
     vec_7d = vector_from_encoded(encoded_7d)
     signature = context_signature_from_7d(crop, encoded_7d) if context_aware else f"{crop}|global"
+    signature = _scoped_signature(signature, context)
     lambda_weights = compute_dimension_weights(erp_weights, inclusion_floor=inclusion_floor)
 
     exact_row = connection.execute(
@@ -936,6 +948,8 @@ def _update_action_context_relationships_kernel(
             proj = {}
         row_crop = normalize_crop(proj.get("crop", str(row["context_signature"]).split("|")[0]))
         if row_crop != crop:
+            continue
+        if context.get("cultivation_id") and not _relationship_scope_matches(context, proj):
             continue
 
         if context_aware:
@@ -1198,6 +1212,8 @@ def record_outcome(
     enable_r_update: bool = True,
     enable_erp_update: bool = True,
     context_aware: bool = True,
+    outcome_unit: str = "effectiveness_percent",
+    commit: bool = True,
 ) -> dict[str, Any]:
     """
     Execute Phase II of the AgroNexus AI closed loop (A4 ACER -> A5 Sample-Gated BallTree CNDA -> A6 Joint Update).
@@ -1222,13 +1238,14 @@ def record_outcome(
     feedback_id = str(uuid.uuid4())
     connection.execute(
         """INSERT OR REPLACE INTO outcome_feedback
-           VALUES (?, ?, ?, ?, ?, 'effectiveness_percent', ?, ?, ?, ?, ?, 'farmer')""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'farmer')""",
         (
             feedback_id,
             decision_id,
             action_id,
             outcome_status,
             float(observed_outcome),
+            outcome_unit,
             float(outcome_measure_quality),
             float(feedback_completeness),
             notes,
@@ -1244,7 +1261,7 @@ def record_outcome(
 
     connection.execute(
         """INSERT OR REPLACE INTO acer_records
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'effectiveness_percent', ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             acer_id,
             decision_id,
@@ -1254,6 +1271,7 @@ def record_outcome(
             expected_outcome,
             float(observed_outcome),
             round(deviation, 3),
+            outcome_unit,
             sufficiency_score,
             round(confidence, 4),
             eligible,
@@ -1326,7 +1344,8 @@ def record_outcome(
         "UPDATE decisions SET status = 'outcome_recorded', updated_at = ? WHERE decision_id = ?",
         (now(), decision_id),
     )
-    connection.commit()
+    if commit:
+        connection.commit()
 
     return {
         "acer_id": acer_id,

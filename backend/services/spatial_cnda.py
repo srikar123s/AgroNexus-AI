@@ -287,6 +287,7 @@ def load_partition_acers(
     action_id: str,
     crop: str,
     exclude_acer_id: str | None = None,
+    cultivation_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Load all eligible ACER records belonging to partition (decision_type, action_id, crop)."""
     rows = connection.execute(
@@ -311,6 +312,8 @@ def load_partition_acers(
         except (TypeError, ValueError):
             ctx = {}
         if normalize_crop(ctx.get("crop")) != target_crop:
+            continue
+        if cultivation_id and ctx.get("cultivation_id") != cultivation_id:
             continue
         encoded = encode_7d_context(ctx)
         vec = vector_from_encoded(encoded)
@@ -355,7 +358,8 @@ def run_sample_gated_cnda(
     """
     crop = normalize_crop(current_context.get("crop"))
     partition_records = load_partition_acers(
-        connection, decision_type, action_id, crop, exclude_acer_id=acer_id
+        connection, decision_type, action_id, crop, exclude_acer_id=acer_id,
+        cultivation_id=current_context.get("cultivation_id"),
     )
     n_pi = len(partition_records)
 

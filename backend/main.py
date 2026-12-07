@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -40,8 +41,8 @@ from crop_recommendation.dataset_setup import dataset_setup_message, missing_cro
 from crop_recommendation.india_recommender import OBJECTIVES, recommend_crops
 from crop_recommendation.local_evidence import locations, soil_categories
 from services.seed import seed_database
-from services import cultivation
-from ml.disease_evidence import analyze_disease_evidence
+from services import crop_care, cultivation
+from ml import plant_health
 from auth import current_user, create_token, hash_password, verify_password
 from google_auth import GOOGLE_ONLY_PASSWORD, router as google_auth_router
 from config import ALLOWED_ORIGINS, AUTH_MODE, JWT_TTL_MINUTES, RESET_TOKEN_TTL_MINUTES, RATE_LIMIT_PER_MINUTE
@@ -105,6 +106,17 @@ class CultivationEventRequest(BaseModel):
     stage: str | None = Field(default=None, max_length=80)
     task_id: str | None = Field(default=None, max_length=80)
     related_event_id: str | None = Field(default=None, max_length=100)
+
+
+class CropAdviceRequest(BaseModel):
+    observation_id: str | None = Field(default=None, max_length=100)
+    photo_id: str | None = Field(default=None, max_length=100)
+    symptom_trend: Literal["steady", "spreading", "unsure"]
+
+
+class CropFollowupRequest(BaseModel):
+    helpfulness: Literal["helped", "partly", "did_not_help"]
+    note: str = Field(default="", max_length=1900)
 
 
 def cultivation_owner(user: dict[str, Any] | None = Depends(current_user)) -> str:
@@ -219,15 +231,8 @@ class FarmerCropRequest(BaseModel):
 
     state_name: str = Field(min_length=1, max_length=120)
     district_name: str = Field(min_length=1, max_length=120)
-    budget: float = Field(ge=0, allow_inf_nan=False)
+    budget: float | None = Field(ge=0, allow_inf_nan=False)
     area_acres: float = Field(gt=0, allow_inf_nan=False)
-
-
-class DiseaseImageEvidenceRequest(BaseModel):
-    crop: str = "Tomato"
-    crop_stage: str = "flowering"
-    sample_id: str | None = None
-    image_name: str | None = None
 
 
 class DecisionRequest(BaseModel):
@@ -497,14 +502,44 @@ def post_recommend_crops(payload: CropRecommendRequest) -> dict[str, Any]:
     return _crop_response(**payload.model_dump(exclude={"soil_type", "selected_crop", "crop_stage"}))
 
 
-@app.post("/api/evidence/image")
-def process_disease_image_evidence(payload: DiseaseImageEvidenceRequest) -> dict[str, Any]:
-    return analyze_disease_evidence(
-        crop=payload.crop,
-        crop_stage=payload.crop_stage,
-        sample_id=payload.sample_id,
-        image_name=payload.image_name,
-    )
+@app.get("/api/plant-health/crops")
+def plant_health_crops(user: dict[str, Any] | None = Depends(current_user)) -> dict:
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to check a plant photo.")
+    return {"crops": plant_health.available_crops(), "max_photo_bytes": plant_health.MAX_PHOTO_BYTES}
+
+
+@app.post("/api/plant-health/check")
+async def check_plant_health(
+    request: Request,
+    crop: str = Query(max_length=40),
+    cultivation_id: str | None = Query(default=None, max_length=100),
+    user: dict[str, Any] | None = Depends(current_user),
+) -> dict:
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to check a plant photo.")
+    if crop not in plant_health.MODELS:
+        raise HTTPException(status_code=422, detail="Choose a crop that AgroNexus can check.")
+    if cultivation_id:
+        await run_in_threadpool(cultivation_operation, crop_care.check_photo_crop,
+                                cultivation_id=cultivation_id, owner=user["user_id"], crop=crop)
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > plant_health.MAX_PHOTO_BYTES:
+            raise HTTPException(status_code=413, detail="Choose a photo smaller than 12 MB.")
+        raw.extend(chunk)
+    if not raw:
+        raise HTTPException(status_code=422, detail="Take or choose a photo first.")
+    try:
+        result = await run_in_threadpool(plant_health.check_photo, crop, bytes(raw))
+    except plant_health.InvalidPhoto as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except plant_health.PlantHealthUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if cultivation_id:
+        return await run_in_threadpool(cultivation_operation, crop_care.save_photo,
+                                       cultivation_id=cultivation_id, owner=user["user_id"], crop=crop, result=result)
+    return result
 
 
 @app.get("/api/farms")
@@ -609,6 +644,40 @@ def log_cultivation_event(
     )
 
 
+@app.get("/api/cultivations/{cultivation_id}/care")
+def read_crop_care(cultivation_id: str, owner: str = Depends(cultivation_owner)) -> dict:
+    return cultivation_operation(crop_care.get_care, cultivation_id=cultivation_id, owner=owner)
+
+
+@app.post("/api/cultivations/{cultivation_id}/care")
+def get_crop_advice(cultivation_id: str, payload: CropAdviceRequest,
+                    owner: str = Depends(cultivation_owner), key: str = Depends(cultivation_request_key)) -> dict:
+    return cultivation_operation(
+        crop_care.request_advice, cultivation_id=cultivation_id, owner=owner, key=key, **payload.model_dump()
+    )
+
+
+@app.post("/api/cultivations/{cultivation_id}/care/{decision_id}/work")
+def confirm_crop_care_work(cultivation_id: str, decision_id: str, owner: str = Depends(cultivation_owner)) -> dict:
+    return cultivation_operation(
+        crop_care.confirm_work, cultivation_id=cultivation_id, decision_id=decision_id, owner=owner
+    )
+
+
+@app.post("/api/cultivations/{cultivation_id}/care/{decision_id}/followup")
+def record_crop_care_followup(cultivation_id: str, decision_id: str, payload: CropFollowupRequest,
+                              owner: str = Depends(cultivation_owner), key: str = Depends(cultivation_request_key)) -> dict:
+    return cultivation_operation(
+        crop_care.save_feedback, cultivation_id=cultivation_id, decision_id=decision_id, owner=owner,
+        key=key, **payload.model_dump(),
+    )
+
+
+@app.get("/api/crop-care/activity")
+def get_crop_care_activity(owner: str = Depends(cultivation_owner)) -> dict:
+    return cultivation_operation(crop_care.get_activity, owner=owner)
+
+
 @app.post("/api/soil-tests", status_code=201)
 def create_soil_test(payload: SoilTestRequest, user: dict[str, Any] | None = Depends(current_user)) -> dict[str, Any]:
     with connect() as db:
@@ -655,6 +724,8 @@ def get_erp_details(decision_type: str) -> dict[str, Any]:
 
 @app.post("/api/decisions", status_code=201)
 def make_decision(payload: DecisionRequest, user: dict[str, Any] | None = Depends(current_user)) -> dict[str, Any]:
+    if payload.decision_type == crop_care.DECISION_TYPE:
+        raise HTTPException(status_code=422, detail="Request advice from the saved planting.")
     if user and user["role"] == "farmer":
         with connect() as db:
             owned = db.execute("SELECT 1 FROM farms WHERE farm_id = ? AND owner_id = ?", (payload.farm_id, user["user_id"])).fetchone()
@@ -781,17 +852,18 @@ def list_decisions(farm_id: str | None = Query(default=None), limit: int = Query
                 """SELECT d.*, a.name AS action_name
                    FROM decisions d
                    LEFT JOIN actions a ON d.selected_action_id = a.action_id
-                   WHERE d.farm_id = ?
+                   WHERE d.farm_id = ? AND d.decision_type <> ?
                    ORDER BY d.created_at DESC LIMIT ?""",
-                (farm_id, limit),
+                (farm_id, crop_care.DECISION_TYPE, limit),
             ).fetchall()
         else:
             rows = connection.execute(
                 """SELECT d.*, a.name AS action_name
                    FROM decisions d
                    LEFT JOIN actions a ON d.selected_action_id = a.action_id
+                   WHERE d.decision_type <> ?
                    ORDER BY d.created_at DESC LIMIT ?""",
-                (limit,),
+                (crop_care.DECISION_TYPE, limit),
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -800,7 +872,7 @@ def list_decisions(farm_id: str | None = Query(default=None), limit: int = Query
 def get_decision_detail(decision_id: str) -> dict[str, Any]:
     with connect() as connection:
         decision = connection.execute("SELECT * FROM decisions WHERE decision_id = ?", (decision_id,)).fetchone()
-        if not decision:
+        if not decision or decision["decision_type"] == crop_care.DECISION_TYPE:
             raise HTTPException(status_code=404, detail="Decision not found.")
         candidates = connection.execute(
             """SELECT c.*, a.name, a.description
@@ -857,6 +929,8 @@ def submit_outcome(decision_id: str, payload: OutcomeRequest) -> dict[str, Any]:
                 "SELECT * FROM decisions WHERE decision_id = ?",
                 (decision_id,),
             ).fetchone()
+            if dec_pre and dec_pre["decision_type"] == crop_care.DECISION_TYPE:
+                raise HTTPException(status_code=404, detail="Decision not found.")
             dt_pre = str(dec_pre["decision_type"] or "disease_intervention") if dec_pre else "disease_intervention"
             erp_before_bundle = get_active_erp_profile(connection, decision_type=dt_pre)
             erp_weights_before = {r["attribute_name"]: round(float(r["weight"]), 4) for r in erp_before_bundle["requirements"]}
@@ -913,6 +987,8 @@ def submit_outcome(decision_id: str, payload: OutcomeRequest) -> dict[str, Any]:
 
 @app.get("/api/acer")
 def get_acer_ledger(decision_type: str = Query(default="disease_intervention")) -> dict[str, Any]:
+    if decision_type == crop_care.DECISION_TYPE:
+        raise HTTPException(status_code=404, detail="Ledger not found.")
     with connect() as connection:
         seed_database(connection)
         acers = connection.execute(
@@ -959,6 +1035,8 @@ def get_acer_ledger(decision_type: str = Query(default="disease_intervention")) 
 
 @app.post("/api/demo/closed-loop")
 def execute_closed_loop_demo() -> dict[str, Any]:
+    if AUTH_MODE == "required":
+        raise HTTPException(status_code=404, detail="Not found")
     try:
         with connect() as connection:
             seed_database(connection)
@@ -969,6 +1047,8 @@ def execute_closed_loop_demo() -> dict[str, Any]:
 
 @app.post("/api/benchmarks/run")
 def execute_benchmarks(payload: BenchmarkRequest) -> dict[str, Any]:
+    if AUTH_MODE == "required":
+        raise HTTPException(status_code=404, detail="Not found")
     try:
         return run_benchmark_suite(cycles=payload.cycles, seed=payload.seed)
     except Exception as error:

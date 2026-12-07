@@ -99,8 +99,13 @@ export const api = {
     request('/api/evidence/recommend-crops', { method: 'POST', body: JSON.stringify(data) }),
   recommendFarmerCrops: (data) =>
     request('/api/crops/recommendations', { method: 'POST', body: JSON.stringify(data) }),
-  analyzeDiseaseImage: (data) =>
-    request('/api/evidence/image', { method: 'POST', body: JSON.stringify(data) }),
+  getPlantHealthCrops: () => request('/api/plant-health/crops'),
+  checkPlantPhoto: (crop, photo, signal, cultivationId) =>
+    request('/api/plant-health/check?' + new URLSearchParams({
+      crop, ...(cultivationId ? { cultivation_id: cultivationId } : {}),
+    }), {
+      method: 'POST', body: photo, signal, headers: { 'Content-Type': photo.type || 'application/octet-stream' },
+    }),
   getScoringConfig: () => request('/api/config/scoring'),
   updateScoringConfig: (data) =>
     request('/api/config/scoring', { method: 'PUT', body: JSON.stringify(data) }),
@@ -122,6 +127,20 @@ export const api = {
     request(`/api/cultivations/${encodeURIComponent(id)}/events`, {
       method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
     }),
+  getCropCare: (id) => request('/api/cultivations/' + encodeURIComponent(id) + '/care'),
+  requestCropAdvice: (id, data, key) =>
+    request('/api/cultivations/' + encodeURIComponent(id) + '/care', {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
+    }),
+  confirmCropCare: (id, decisionId) =>
+    request('/api/cultivations/' + encodeURIComponent(id) + '/care/' + encodeURIComponent(decisionId) + '/work', {
+      method: 'POST',
+    }),
+  recordCropFollowup: (id, decisionId, data, key) =>
+    request('/api/cultivations/' + encodeURIComponent(id) + '/care/' + encodeURIComponent(decisionId) + '/followup', {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
+    }),
+  getCropActivity: () => request('/api/crop-care/activity'),
   makeDecision: (data) =>
     request('/api/decisions', { method: 'POST', body: JSON.stringify(data) }),
   listDecisions: (farmId = '') =>
@@ -134,11 +153,4 @@ export const api = {
     }),
   getAcerLedger: (decisionType = 'disease_intervention') =>
     request(`/api/acer?decision_type=${encodeURIComponent(decisionType)}`),
-  runClosedLoopDemo: () =>
-    request('/api/demo/closed-loop', { method: 'POST' }),
-  runBenchmarks: (cycles = 30, seed = 42) =>
-    request('/api/benchmarks/run', {
-      method: 'POST',
-      body: JSON.stringify({ cycles, seed }),
-    }),
 }

@@ -170,10 +170,12 @@ def create_cultivation(
 def add_event(
     db: sqlite3.Connection, *, owner: str, cultivation_id: str, key: str, kind: str,
     happened_on: date, memo: str, stage: str | None, task_id: str | None, related_event_id: str | None,
+    begin_transaction: bool = True,
 ) -> dict:
     memo = memo.strip()
     digest = _digest(kind, happened_on.isoformat(), memo, stage, task_id, related_event_id)
-    db.execute("BEGIN IMMEDIATE")
+    if begin_transaction:
+        db.execute("BEGIN IMMEDIATE")
     row = _owned_cultivation(db, cultivation_id, owner)
     previous = db.execute(
         "SELECT request_digest FROM cultivation_events WHERE cultivation_id = ? AND event_key = ?",

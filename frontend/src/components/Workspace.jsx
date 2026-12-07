@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, Check,
-  ChevronRight, CloudSun, FlaskConical, LocateFixed, MapPin, Plus, Sprout, Wind,
+  ArrowDownRight, ArrowRight, CalendarDays, Check,
+  ChevronRight, CloudSun, LocateFixed, MapPin, Plus, Sprout, Wind,
 } from 'lucide-react'
 import { api } from '../api'
 import { formatDate } from '../format'
@@ -17,11 +17,10 @@ function location(field) {
   return [field.farm.district_name, field.farm.state_name].filter(Boolean).join(', ') || 'Location unavailable'
 }
 
-export function PageHeading({ title, description, action }) {
+export function PageHeading({ title, description }) {
   return (
     <div className="page-heading">
       <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
-      {action}
     </div>
   )
 }
@@ -39,6 +38,7 @@ function PanelTitle({ icon: Icon, title, status }) {
 export function Overview({ field, fields, navigate }) {
   const [weather, setWeather] = useState(null)
   const [cultivation, setCultivation] = useState(null)
+  const [care, setCare] = useState(null)
   const [retry, setRetry] = useState(0)
   const id = field?.field_id
   const latitude = field?.latitude ?? field?.farm.latitude
@@ -48,8 +48,13 @@ export function Overview({ field, fields, navigate }) {
   useEffect(() => {
     if (!id) return
     let current = true
-    api.getActiveCultivation(id).then(({ cultivation: active }) => {
-      if (current) setCultivation({ active })
+    api.getActiveCultivation(id).then(async ({ cultivation: active }) => {
+      if (!current) return
+      setCultivation({ active })
+      if (active) {
+        const updates = await api.getCropCare(active.id).catch(() => null)
+        if (current) setCare(updates)
+      }
     }).catch((err) => {
       if (current) setCultivation({ error: err.message })
     })
@@ -72,30 +77,58 @@ export function Overview({ field, fields, navigate }) {
   const completed = active?.tasks.filter((task) => task.completed_on).length
   const taskCount = active?.tasks.length
   const latest = active?.events[0]
+  const checkingCrop = field && !cultivation
+  const nextPage = !field ? 'fields' : active || cultivation?.error ? 'cultivation' : 'crops'
+  const today = active && new Intl.DateTimeFormat('sv-SE', { timeZone: active.timezone }).format(new Date())
+  const overdue = active?.tasks.filter((task) => !task.completed_on && task.latest_date && task.latest_date < today) ?? []
+  const waiting = care?.decisions.filter((item) => item.work_recorded && !item.feedback).length ?? 0
+  const photoConcern = care?.photo_checks[0]?.status === 'possible_problem'
+  const rainAhead = currentWeather && weather.rain_probability >= 70
 
   return (
     <div className="page-stack">
-      <PageHeading title="Farm overview" description={field ? location(field) : 'Plan the season, from crop choice to harvest.'}
-        action={field && <button className="btn btn-secondary" type="button" onClick={() => navigate('fields')}><MapPin size={17} /> My fields</button>} />
+      <PageHeading title="My farm" description={field ? field.name + ' · ' + location(field) : 'Plan a crop and keep track of your season.'} />
       <section className="farm-hero">
         <div className="farm-hero-content">
-          <div className="hero-label"><Sprout size={17} /> {active ? 'Active season' : field ? field.name : 'Getting started'}</div>
-          <h2>{active ? active.crop_name : field ? 'Plan your next crop.' : 'Start with your field.'}</h2>
-          <p>{active ? 'Check your plan, record field work, and keep track of this season.'
-            : field ? 'Compare crops using the season and evidence available for your district.'
-              : 'Add a field to see suitable crops and keep a record of your season.'}</p>
-          <button className="btn btn-hero" type="button" onClick={() => navigate(active ? 'cultivation' : field ? 'crops' : 'fields')}>
-            {active ? 'Open cultivation' : field ? 'Find crops' : 'Add a field'} <ArrowRight size={18} />
+          {active && <div className="hero-label"><Sprout size={17} aria-hidden="true" /> Growing this season</div>}
+          <h2>{active ? active.crop_name : checkingCrop ? 'Checking your field…' : field ? 'What will you grow?' : 'Start with your field'}</h2>
+          <p>{active ? 'See your tasks or make a note about what you noticed or did.'
+            : checkingCrop ? 'Looking for your saved planting.'
+              : cultivation?.error ? 'Open My crop to try loading your saved planting again.'
+                : field ? 'See which crops may suit your district this season.'
+                  : 'Tell us where you grow crops so we can use information for your area.'}</p>
+          <button className="btn btn-hero" type="button" disabled={!!checkingCrop} onClick={() => navigate(nextPage)}>
+            {checkingCrop ? 'Checking planting…' : active || cultivation?.error ? 'Open my crop' : field ? 'Find a crop' : 'Add a field'} <ArrowRight size={18} />
           </button>
+          {field && cultivation && !active && !cultivation.error && (
+            <button className="text-button hero-link" type="button" onClick={() => navigate('cultivation')}>I’ve already planted <ArrowRight size={16} /></button>
+          )}
         </div>
       </section>
-      <div className="overview-grid">
+      {!field && <section className="panel first-season">
+        <h2>How to get started</h2>
+        <ol>
+          <li><strong>Add a field</strong><span>Choose your state and district, and enter the size of your field.</span></li>
+          <li><strong>Decide what to grow</strong><span>Compare crops or enter one you’ve already planted.</span></li>
+          <li><strong>Keep track as it grows</strong><span>Use My crop to see tasks and save notes, from planting to harvest.</span></li>
+        </ol>
+      </section>}
+      {(overdue.length > 0 || waiting > 0 || photoConcern || rainAhead) && <section className="panel form-stack">
+        <PanelTitle icon={CalendarDays} title="Things to check" />
+        <ul className="plant-findings">
+          {overdue.length > 0 && <li>{overdue.length} unfinished {overdue.length === 1 ? 'task is' : 'tasks are'} past the planned date.</li>}
+          {waiting > 0 && <li>{waiting === 1 ? 'One completed step is' : waiting + ' completed steps are'} waiting for a follow-up in My crop.</li>}
+          {photoConcern && <li>Your latest photo check flagged possible signs of a problem. Open Next step in My crop to review what to do.</li>}
+          {rainAhead && <li>The forecast shows up to a {weather.rain_probability}% chance of rain in the next {weather.rain_probability_window_hours} hours. Check the forecast before planned field work.</li>}
+        </ul>
+        {active && <button className="text-button" type="button" onClick={() => navigate('cultivation')}>Open my crop <ArrowRight size={16} /></button>}
+      </section>}
+      {field && <div className="overview-grid">
         <section className="panel overview-panel">
-          <PanelTitle icon={CalendarDays} title="Cultivation" status={active ? 'Active' : undefined} />
-          {!field && <p className="muted">Save a field to start a cultivation.</p>}
-          {field && !cultivation && <p role="status" className="muted">Checking this field’s cultivation…</p>}
+          <PanelTitle icon={CalendarDays} title="My crop" status={active ? 'Growing' : undefined} />
+          {!cultivation && <p role="status" className="muted">Loading your planting…</p>}
           {cultivation?.error && <p role="alert" className="muted">{cultivation.error}</p>}
-          {cultivation && !cultivation.error && !active && <p className="muted">No active cultivation for this field. If you’ve already planted, you can record it here.</p>}
+          {cultivation && !cultivation.error && !active && <p className="muted">Your plan and field diary will appear here after you save a planting.</p>}
           {active && (
             <div className="overview-season">
               <p><strong>{active.crop_name}</strong><span> · Started {formatDate(active.start_date)}</span></p>
@@ -103,21 +136,20 @@ export function Overview({ field, fields, navigate }) {
               {latest && <small>Last diary entry {formatDate(latest.happened_on)}</small>}
             </div>
           )}
-          {field && <button className="text-button" type="button" onClick={() => navigate('cultivation')}>
-            {active ? 'View plan and diary' : 'Open cultivation'} <ArrowRight size={16} />
+          {active && <button className="text-button" type="button" onClick={() => navigate('cultivation')}>
+            View tasks and notes <ArrowRight size={16} />
           </button>}
         </section>
         <section className="panel overview-panel">
-          <PanelTitle icon={CloudSun} title="Field weather" status={currentWeather ? weather.provider_status === 'live' ? 'Live' : 'Cached' : undefined} />
-          {!field && <p className="muted">Weather uses the coordinates you provide when adding a field.</p>}
-          {field && !hasCoordinates && <p className="muted">This field has no saved coordinates. A field forecast is unavailable.</p>}
-          {hasCoordinates && !weather && <p role="status" className="muted">Checking the weather provider…</p>}
-          {weather && !currentWeather && <p className="muted">{weather.provider_status === 'stale' ? 'The last forecast is out of date.' : 'The forecast provider is unavailable.'}</p>}
+          <PanelTitle icon={CloudSun} title="Field weather" status={currentWeather ? weather.provider_status === 'live' ? 'Just checked' : 'Last checked' : undefined} />
+          {!hasCoordinates && <p className="muted">A field forecast needs the exact field location. You can share it when adding a field.</p>}
+          {hasCoordinates && !weather && <p role="status" className="muted">Checking your field’s weather…</p>}
+          {weather && !currentWeather && <p className="muted">{weather.provider_status === 'stale' ? 'The last forecast is out of date. Try checking again.' : 'Weather is unavailable right now. Try checking again in a moment.'}</p>}
           {currentWeather && (
             <>
               <div className="weather-metrics">
                 <div><strong>{weather.temperature == null ? '—' : amount.format(weather.temperature) + '°'}</strong><small>Temperature</small></div>
-                <div><strong>{weather.rain_probability == null ? '—' : weather.rain_probability + '%'}</strong><small>Peak rain chance · {weather.rain_probability_window_hours}h</small></div>
+                <div><strong>{weather.rain_probability == null ? '—' : weather.rain_probability + '%'}</strong><small>Highest rain chance in the next {weather.rain_probability_window_hours} hours</small></div>
                 <div><strong>{weather.wind_speed == null ? '—' : amount.format(weather.wind_speed)} <Wind size={14} /></strong><small>Wind · km/h</small></div>
               </div>
               <small className="muted">{weather.source} · {new Date(weather.observed_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</small>
@@ -127,25 +159,25 @@ export function Overview({ field, fields, navigate }) {
             if (hasCoordinates) setWeather(null)
             if (cultivation?.error) setCultivation(null)
             setRetry((value) => value + 1)
-          }}>Refresh conditions <ArrowDownRight size={16} /></button>}
+          }}>{hasCoordinates ? 'Check weather again' : 'Try loading My crop again'} <ArrowDownRight size={16} /></button>}
         </section>
-      </div>
-      <section className="panel field-summary">
+      </div>}
+      {fields.length > 0 && <section className="panel field-summary">
         <PanelTitle icon={MapPin} title="Your fields" />
-        {fields.length ? fields.slice(0, 3).map((item) => (
+        {fields.slice(0, 3).map((item) => (
           <div className="field-summary-row" key={item.field_id}>
             <div><strong>{item.name}</strong><small>{location(item)}</small></div>
             <span>{area(item)}</span>
           </div>
-        )) : <p className="muted">Your saved fields will appear here.</p>}
-        <button className="text-button" type="button" onClick={() => navigate('fields')}>{fields.length ? 'Manage fields' : 'Set up your first field'} <ArrowRight size={16} /></button>
-      </section>
+        ))}
+        <button className="text-button" type="button" onClick={() => navigate('fields')}>Manage fields <ArrowRight size={16} /></button>
+      </section>}
     </div>
   )
 }
 
 const emptyField = {
-  name: '', field_name: '', state_name: '', district_name: '', area_acres: '', budget: '', latitude: '', longitude: '',
+  name: '', field_name: '', state_name: '', district_name: '', size: '', unit: 'acres', latitude: '', longitude: '',
 }
 
 function FieldForm({ onSave }) {
@@ -180,7 +212,7 @@ function FieldForm({ onSave }) {
 
   function useLocation() {
     if (!navigator.geolocation) {
-      setError('Location access is unavailable. Enter the coordinates manually.')
+      setError('This device cannot share your location. You can save the field and skip its weather forecast.')
       return
     }
     setError('')
@@ -191,7 +223,7 @@ function FieldForm({ onSave }) {
       }))
       setLocating(false)
     }, () => {
-      setError('The browser couldn’t get your location. You can enter coordinates manually.')
+      setError('We couldn’t get your location. You can still save your field.')
       setLocating(false)
     }, { timeout: 8000 })
   }
@@ -199,26 +231,32 @@ function FieldForm({ onSave }) {
   async function submit(event) {
     event.preventDefault()
     if (saving.current) return
-    const { area_acres, budget, latitude, longitude, ...details } = form
+    const { size, unit, latitude, longitude, ...details } = form
+    if (!details.state_name || !details.district_name) {
+      setError('Choose your state and district before saving the field.')
+      return
+    }
     if (Boolean(latitude) !== Boolean(longitude)) {
       setError('Enter both latitude and longitude, or leave both blank.')
       return
     }
-    if (details.name.trim().length < 2 || details.field_name.trim().length < 2) {
-      setError('Enter at least two characters for the farm and field names.')
+    const fieldName = details.field_name.trim()
+    const farmName = details.name.trim() || fieldName
+    if (fieldName.length < 2 || farmName.length < 2) {
+      setError('Use at least two letters or numbers for the field name and any farm name you enter.')
       return
     }
     const payload = {
-      ...details, name: details.name.trim(), field_name: details.field_name.trim(),
-      area_hectares: Number(area_acres) * HECTARES_PER_ACRE,
-      budget: budget === '' ? null : Number(budget), season: null, soil_type: null, water_source: null,
+      ...details, name: farmName, field_name: fieldName,
+      area_hectares: unit === 'acres' ? Number(size) * HECTARES_PER_ACRE : Number(size),
+      budget: null, season: null, soil_type: null, water_source: null,
       latitude: latitude === '' ? null : Number(latitude), longitude: longitude === '' ? null : Number(longitude),
     }
     saving.current = true
     setBusy(true)
     setError('')
     try {
-      onSave(await api.createFarm(payload), payload, budget)
+      onSave(await api.createFarm(payload), payload)
       setForm(emptyField)
     } catch (err) {
       setError(err.message)
@@ -230,11 +268,10 @@ function FieldForm({ onSave }) {
 
   const districtLoading = state && locationData.forState !== state
   return (
-    <form className="panel form-stack" onSubmit={submit}>
+    <form className="panel form-stack field-form" onSubmit={submit}>
       <PanelTitle icon={Plus} title="Add a field" />
+      <label>What do you call this field?<input name="field_name" required minLength={2} maxLength={100} onChange={update} value={form.field_name} placeholder="e.g. North field" /></label>
       <div className="form-grid">
-        <label>Farm name<input name="name" required minLength={2} maxLength={100} onChange={update} value={form.name} placeholder="e.g. Green Valley Farm" /></label>
-        <label>Field name<input name="field_name" required minLength={2} maxLength={100} onChange={update} value={form.field_name} placeholder="e.g. North field" /></label>
         <label>State
           <select name="state_name" required value={state} onChange={update} disabled={!locationData.states.length}>
             <option value="">{locationData.states.length ? 'Select a state' : locationError ? 'States unavailable' : 'Loading states…'}</option>
@@ -247,24 +284,27 @@ function FieldForm({ onSave }) {
             {locationData.forState === state && locationData.districts.map((item) => <option key={item}>{item}</option>)}
           </select>
         </label>
-        <label>Land area (acres)<input name="area_acres" type="number" min="0.0001" step="any" required onChange={update} value={form.area_acres} placeholder="e.g. 2" /></label>
-        <label><span>Budget (₹) <span className="optional">(optional)</span></span><input name="budget" type="number" min="0" step="0.01" onChange={update} value={form.budget} placeholder="For crop screening" /></label>
+        <label>How big is the field?<input name="size" type="number" min="0.0001" step="any" required onChange={update} value={form.size} placeholder="e.g. 2" /></label>
+        <label>Unit<select name="unit" value={form.unit} onChange={update}><option value="acres">Acres</option><option value="hectares">Hectares</option></select></label>
       </div>
       {locationError && <div className="notice notice-error" role="alert"><p>{locationError}</p><button className="text-button" type="button" onClick={() => {
         setLocationError('')
         setLocationRetry((value) => value + 1)
       }}>Reload locations</button></div>}
       <details className="field-coordinates">
-        <summary>Field coordinates <span className="optional">· Optional, for weather</span></summary>
-        <div className="form-grid">
+        <summary>Farm name and weather location <span className="optional">· Optional</span></summary>
+        <label>Farm name<input name="name" maxLength={100} onChange={update} value={form.name} placeholder="e.g. Green Valley Farm" /></label>
+        <p className="field-help">If you’re at this field, use your device location to get a forecast for it.</p>
+        <button className="text-button" type="button" disabled={locating || busy} onClick={useLocation}><LocateFixed size={16} /> {locating ? 'Finding location…' : 'Use my current location'}</button>
+        {form.latitude && form.longitude && <p className="field-help" role="status">Location added. Save the field to keep it.</p>}
+        <div className="form-grid" onInvalid={(event) => { event.currentTarget.closest('details').open = true }}>
           <label>Latitude<input name="latitude" type="number" step="any" min="-90" max="90" onChange={update} value={form.latitude} /></label>
           <label>Longitude<input name="longitude" type="number" step="any" min="-180" max="180" onChange={update} value={form.longitude} /></label>
         </div>
-        <button className="text-button" type="button" disabled={locating || busy} onClick={useLocation}><LocateFixed size={16} /> {locating ? 'Finding location…' : 'Use my current location'}</button>
       </details>
       {error && <p className="notice notice-error" role="alert">{error}</p>}
-      <div className="form-actions"><button className="btn btn-primary" type="submit" disabled={busy || locating || !form.district_name}>
-        {busy ? 'Saving field…' : 'Save and find crops'} <ArrowRight size={18} />
+      <div className="form-actions"><button className="btn btn-primary" type="submit" disabled={busy || locating}>
+        {busy ? 'Saving field…' : 'Save field'} <ArrowRight size={18} />
       </button></div>
     </form>
   )
@@ -273,26 +313,25 @@ function FieldForm({ onSave }) {
 export function FarmFields({ fields, field, onSelect, onSave }) {
   return (
     <div className="page-stack">
-      <PageHeading title="My fields" description="Save the fields you want to plan and monitor." />
+      <PageHeading title="My fields" description={fields.length ? 'Choose a field to work on it, or add another one.' : 'Add the field where you grow or plan to grow a crop.'} />
       <div className="fields-layout">
         <FieldForm onSave={onSave} />
-        <section className="panel saved-fields">
+        {fields.length > 0 && <section className="panel saved-fields">
           <PanelTitle icon={MapPin} title="Saved fields" />
-          {!fields.length && <p className="muted">No fields saved yet.</p>}
           {fields.map((item) => (
-            <button key={item.field_id} className="field-row" type="button" aria-pressed={field?.field_id === item.field_id} onClick={() => onSelect(item.field_id)}>
-              <span><strong>{item.name}</strong><small>{item.farm.name} · {location(item)}</small><small>{area(item)}</small></span>
+            <button key={item.field_id} className="field-row" type="button" aria-current={field?.field_id === item.field_id ? 'true' : undefined} onClick={() => onSelect(item.field_id)}>
+              <span><strong>{item.name}</strong><small>{item.farm.name !== item.name && item.farm.name + ' · '}{location(item)}</small><small>{area(item)}</small></span>
               {field?.field_id === item.field_id ? <Check size={18} aria-label="Selected" /> : <ChevronRight size={17} aria-hidden="true" />}
             </button>
           ))}
-        </section>
+        </section>}
       </div>
     </div>
   )
 }
 
-export function CropFinder({ field, initialBudget, screening, onSetup, onChoose, onScreen }) {
-  const [budget, setBudget] = useState(screening?.budget ?? initialBudget ?? '')
+export function CropFinder({ field, screening, onSetup, onChoose, onPlanting, onScreen }) {
+  const [budget, setBudget] = useState(screening?.budget ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const result = screening?.result
@@ -306,7 +345,7 @@ export function CropFinder({ field, initialBudget, screening, onSetup, onChoose,
     try {
       const response = await api.recommendFarmerCrops({
         state_name: field.farm.state_name, district_name: field.farm.district_name,
-        area_acres: field.area_hectares / HECTARES_PER_ACRE, budget: Number(budget),
+        area_acres: field.area_hectares / HECTARES_PER_ACRE, budget: budget === '' ? null : Number(budget),
       })
       onScreen({ result: response, budget })
     } catch (err) {
@@ -321,28 +360,29 @@ export function CropFinder({ field, initialBudget, screening, onSetup, onChoose,
 
   return (
     <div className="page-stack">
-      <PageHeading title="Crop finder" description="Compare crops using the available evidence for your district and season." />
+      <PageHeading title="Find a crop" description="See which crops may suit your district this season." />
       {!canScreen ? (
         <section className="panel form-stack">
-          <PanelTitle title="Field details needed" icon={MapPin} />
-          <p className="muted">Choose a field with a saved state, district, and land area.</p>
-          <div><button className="btn btn-primary" type="button" onClick={onSetup}>Go to my fields <ArrowRight size={17} /></button></div>
+          <PanelTitle title={field ? 'Choose a field with a location and size' : 'Add your field first'} icon={MapPin} />
+          <p className="muted">We need the state, district, and size of your field to look up crops for you.</p>
+          <div><button className="btn btn-primary" type="button" onClick={onSetup}>{field ? 'Go to my fields' : 'Add a field'} <ArrowRight size={17} /></button></div>
         </section>
       ) : (
         <form className="panel crop-search" onSubmit={submit}>
           <div><h2>{field.name}</h2><p>{location(field)} · {area(field)}</p></div>
-          <label>Budget (₹)<input type="number" min="0" step="0.01" required value={budget} onChange={(event) => setBudget(event.target.value)} placeholder="Enter budget" /></label>
+          <label><span>Planned spending (₹) <span className="optional">· Optional</span></span><input type="number" min="0" step="0.01" value={budget} onChange={(event) => setBudget(event.target.value)} placeholder="e.g. 12000" aria-describedby="spending-help" /></label>
           <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? 'Checking evidence…' : 'Find crops'} <ArrowRight size={17} /></button>
-          <small>Budget is recorded for feasibility. The crop score uses agronomic evidence.</small>
+          <small id="spending-help">You can compare crops before you know how much you’ll spend.</small>
         </form>
       )}
+      {field && <button className="text-button" type="button" onClick={onPlanting}>I’ve already planted <ArrowRight size={16} /></button>}
       {error && <p className="notice notice-error" role="alert">{error}</p>}
       {busy && <p className="sr-only" role="status">Checking crop evidence…</p>}
       {result && <section className="page-stack crop-results" aria-label="Crop screening results">
-        <div className="section-heading"><h2>{insufficient ? 'Catalog references' : 'Crop shortlist'}</h2><span className="status-tag">{result.inputs.season} season</span></div>
-        {insufficient ? <p className="notice" role="status">There is insufficient local evidence to rank crops for this district and season.</p>
-          : limited ? <p className="notice notice-caution" role="status">All crops shown have limited evidence. Confirm local growing conditions before choosing what to plant.</p>
-            : <p className="muted">Screening points reflect available evidence. Check each crop’s limitations before selecting it.</p>}
+        <div className="section-heading"><h2>{insufficient ? 'Crops in our guide' : 'Crops to consider'}</h2><span className="status-tag">{result.inputs.season} season</span></div>
+        {insufficient ? <p className="notice" role="status">We couldn’t rank crops for your area this season. You can still record a crop you already know grows there.</p>
+          : limited ? <p className="notice notice-caution" role="status">We have little local information for these crops. Ask a local grower or adviser about conditions before deciding what to plant.</p>
+            : <p className="muted">Open a crop’s details to see why it appears here. Choosing one opens the planting form.</p>}
         <div className="crop-results-grid">
           {result.recommendations.map((crop) => {
             const tied = crop.suitability_score != null &&
@@ -351,21 +391,17 @@ export function CropFinder({ field, initialBudget, screening, onSetup, onChoose,
               <article className="panel crop-card" key={crop.crop_id}>
                 <div className="crop-card-top">
                   <span className="panel-icon"><Sprout size={23} /></span>
-                  {crop.rank && <span className="crop-rank">{tied ? 'Tied score' : 'Rank ' + crop.rank}</span>}
+                  {crop.rank && <span className="crop-rank">{tied ? 'Same score as other crops' : 'Rank ' + crop.rank}</span>}
                 </div>
                 <h3>{crop.crop}</h3>
-                {crop.suitability_score != null && (
-                  <>
-                    <div className="crop-score"><strong>{amount.format(crop.suitability_score)}</strong><span>screening points</span></div>
-                    <div className="coverage">
-                      <span>Evidence coverage · {crop.confidence}</span><strong>{Math.round(crop.score_coverage * 100)}%</strong>
-                      <progress value={crop.score_coverage} max="1" aria-label="Evidence coverage" />
-                    </div>
-                  </>
-                )}
+                {crop.suitability_score != null && <small className="muted">{crop.confidence === 'Limited' ? 'Little local information' : 'Some local information'}</small>}
                 {crop.why_this_crop[0] && <p>{crop.why_this_crop[0]}</p>}
                 <details>
-                  <summary>Evidence and limitations</summary>
+                  <summary>Why this crop appears</summary>
+                  {crop.suitability_score != null && <div className="coverage">
+                    <span>{amount.format(crop.suitability_score)} screening points · Information available</span><strong>{Math.round(crop.score_coverage * 100)}%</strong>
+                    <progress value={crop.score_coverage} max="1" aria-label="Evidence coverage" />
+                  </div>}
                   <ul>{[...crop.why_this_crop, ...crop.limitations].map((reason) => <li key={reason}>{reason}</li>)}</ul>
                   {crop.growth_duration_days?.every(Number.isFinite) && <p>Catalog duration {crop.growth_duration_days.join('–')} days.</p>}
                 </details>
@@ -375,7 +411,7 @@ export function CropFinder({ field, initialBudget, screening, onSetup, onChoose,
           })}
         </div>
         <details className="panel evidence-details">
-          <summary>About this screening</summary>
+          <summary>How we compared crops</summary>
           <p>{result.methodology}</p>
           <p>Historical records for this district and season <strong>{amount.format(result.evidence.historical_rows)}</strong></p>
           <p>Comparable historical climate <strong>{result.evidence.climate_source === 'unavailable' ? 'Unavailable' : 'Available'}</strong></p>
@@ -383,85 +419,6 @@ export function CropFinder({ field, initialBudget, screening, onSetup, onChoose,
           {result.feasibility.status === 'unavailable' && <p>Costs and returns are unavailable. Missing inputs include {result.feasibility.missing.join(', ')}.</p>}
         </details>
       </section>}
-    </div>
-  )
-}
-
-const researchLabels = {
-  fixed_full_evidence: 'Fixed, full evidence',
-  global_action_scoring: 'Global action scoring',
-  context_only_adaptation: 'Context-only adaptation',
-  agronexus_joint_adaptive: 'Joint adaptation',
-}
-
-export function Research() {
-  const [cycles, setCycles] = useState('30')
-  const [seed, setSeed] = useState('42')
-  const [running, setRunning] = useState(false)
-  const [result, setResult] = useState(null)
-  const [error, setError] = useState('')
-  const [sample, setSample] = useState(null)
-  const [sampleBusy, setSampleBusy] = useState(false)
-  const [sampleError, setSampleError] = useState('')
-
-  async function run(event) {
-    event.preventDefault()
-    if (running) return
-    setRunning(true)
-    setError('')
-    try {
-      setResult(await api.runBenchmarks(Number(cycles), Number(seed)))
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setRunning(false)
-    }
-  }
-
-  async function loadSample() {
-    setSampleBusy(true)
-    setSampleError('')
-    try {
-      setSample(await api.analyzeDiseaseImage({ crop: 'Tomato', crop_stage: 'flowering', sample_id: 'early_blight_high' }))
-    } catch (err) {
-      setSampleError(err.message)
-    } finally {
-      setSampleBusy(false)
-    }
-  }
-
-  return (
-    <div className="page-stack">
-      <PageHeading title="Research lab" description="Explore the frozen V2 simulation and inspect a sample evidence record." />
-      <div className="notice research-notice"><FlaskConical size={19} /><p>Research results are simulated. Field effectiveness and disease diagnosis require separate validation.</p></div>
-      <section className="panel form-stack">
-        <PanelTitle icon={FlaskConical} title="Adaptive benchmark" />
-        <form className="research-form" onSubmit={run}>
-          <label>Cycles<input type="number" min="10" max="100" step="1" required value={cycles} onChange={(event) => setCycles(event.target.value)} /></label>
-          <label>Random seed<input type="number" min="0" max="4294967295" step="1" required value={seed} onChange={(event) => setSeed(event.target.value)} /></label>
-          <button type="submit" className="btn btn-primary" disabled={running}>{running ? 'Running simulation…' : 'Run benchmark'} <ArrowUpRight size={17} /></button>
-        </form>
-        {error && <p className="notice notice-error" role="alert">{error}</p>}
-        {result && <div className="benchmark-results" aria-live="polite">
-          <p className="muted">{result.cycles} cycles · seed {result.seed}. The frozen comparator uses different evidence policies and starting conditions across arms.</p>
-          <div className="table-scroll" tabIndex={0}>
-            <table>
-              <caption className="sr-only">Frozen V2 simulation results</caption>
-              <thead><tr><th scope="col">Decision policy</th><th scope="col">Mean absolute deviation</th><th scope="col">Mean evidence items</th><th scope="col">Oracle action match</th></tr></thead>
-              <tbody>{Object.entries(result.baselines).map(([key, row]) => (
-                <tr key={key}><th scope="row">{researchLabels[key] ?? row.label}</th><td>{row.overall_mad}</td><td>{row.mean_attributes_fetched}</td><td>{row.optimal_action_rate_percent}%</td></tr>
-              ))}</tbody>
-            </table>
-          </div>
-        </div>}
-      </section>
-      <section className="panel form-stack">
-        <PanelTitle icon={BookOpen} title="Sample disease evidence" />
-        <p className="muted">Load a preset tomato example from the deterministic disease adapter.</p>
-        <div><button className="btn btn-secondary" type="button" disabled={sampleBusy} onClick={loadSample}>{sampleBusy ? 'Loading sample…' : 'Load sample'}</button></div>
-        {sampleError && <p className="notice notice-error" role="alert">{sampleError}</p>}
-        {sample && <div className="notice" role="status"><div><strong>{sample.disease_name}</strong><p>{sample.summary}</p></div></div>}
-      </section>
     </div>
   )
 }

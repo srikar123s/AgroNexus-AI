@@ -51,6 +51,61 @@ def keyed(owner, key):
     return {**owner, "Idempotency-Key": key}
 
 
+def test_live_crop_advice_and_followup_use_only_owned_planting_evidence(client, monkeypatch):
+    owner = seed_owner(client, "care-owner")
+    outsider = seed_owner(client, "care-outsider")
+    plant = client.post("/api/cultivations", json=planting("care-owner"), headers=keyed(owner, "plant")).json()
+    cultivation_id = plant["id"]
+    base = f"/api/cultivations/{cultivation_id}"
+    advice = {"symptom_trend": "spreading"}
+    empty = client.post(f"{base}/care", json=advice, headers=keyed(owner, "empty"))
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["status"] == "insufficient_evidence"
+    assert client.get(f"{base}/care", headers=outsider).status_code == 404
+    assert client.post(f"{base}/care", json={**advice, "photo_id": "other"},
+                       headers=keyed(owner, "invalid")).status_code == 422
+
+    monkeypatch.setattr(main.plant_health, "check_photo", lambda crop, raw: {
+        "crop": crop, "status": "possible_problem", "findings": [{"name": "Early Blight", "score": 0.9}],
+    })
+    url = f"/api/plant-health/check?crop=tomato&cultivation_id={cultivation_id}"
+    assert client.post(url, content=b"photo", headers=outsider).status_code == 404
+    photo = client.post(url, content=b"photo", headers=owner).json()
+    advice["photo_id"] = photo["check_id"]
+    reply = client.post(f"{base}/care", json=advice, headers=keyed(owner, "photo-advice"))
+    assert reply.status_code == 200, reply.text
+    case = reply.json()
+    path = f"{base}/care/{case['id']}"
+    assert case["action"] == "Ask a local crop adviser"
+    assert case["alternatives"] == []
+    assert client.post(f"{base}/care", json=advice, headers=keyed(owner, "photo-advice")).json() == case
+    assert client.get(f"/api/decisions/{case['id']}").status_code == 404
+    assert not any(row["decision_id"] == case["id"] for row in client.get("/api/decisions").json())
+
+    feedback = {"helpfulness": "helped", "note": "The advice gave me a next step."}
+    assert client.post(f"{path}/followup", json=feedback, headers=keyed(owner, "early")).status_code == 409
+    work = client.post(f"{path}/work", headers=owner)
+    assert work.status_code == 200, work.text
+    assert client.post(f"{path}/work", headers=owner).json() == work.json()
+    reply = client.post(f"{path}/followup", json=feedback, headers=keyed(owner, "outcome"))
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["feedback"]["relationship_updated"]
+    assert not reply.json()["feedback"]["cnda_status"] == "attributed"
+    assert client.post(f"{path}/followup", json=feedback, headers=keyed(owner, "outcome")).json() == reply.json()
+    assert client.post(f"{path}/followup", json=feedback, headers=keyed(owner, "other-outcome")).status_code == 409
+    diary = client.get(f"{base}/plan", headers=owner).json()["events"]
+    assert [event["kind"] for event in diary] == ["outcome", "intervention"]
+    assert diary[0]["related_event_id"] == diary[1]["event_id"]
+
+    activity = client.get("/api/crop-care/activity", headers=owner).json()
+    assert (activity["photos"], activity["checks"], activity["followups"]) == (1, 2, 1)
+    assert client.get("/api/crop-care/activity", headers=outsider).json()["checks"] == 0
+    with closing(db_mod.connect()) as db:
+        acer = db.execute("SELECT * FROM acer_records WHERE decision_id = ?", (case["id"],)).fetchone()
+        assert acer["outcome_unit"] == "reported_helpfulness_0_50_100"
+        assert db.execute("SELECT COUNT(*) FROM erp_update_logs").fetchone()[0] == 0
+
+
 def test_persists_retry_and_owner_boundary(client, monkeypatch, tmp_path):
     owner = seed_owner(client, "first")
     outsider = seed_owner(client, "second")
