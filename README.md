@@ -47,6 +47,8 @@ The frontend defaults to `http://127.0.0.1:8000` for its API. Set `VITE_API_URL`
 
 The backend reads environment variables from the process. Export the relevant values from the template in your shell or deployment configuration. Set `AUTH_MODE=required`, a strong `JWT_SECRET`, and explicit CORS origins for a hosted instance. Treat public hosting as a separate readiness decision.
 
+To enable **Continue with Google**, use the [Google sign-in setup](docs/production-foundations.md#google-sign-in) and put the OAuth client credentials in the ignored root `.env` file.
+
 ## Data and models
 
 GitHub distributes the code, tests, and existing reference tables. To enable crop recommendation, place authorized copies of the following inputs under the repository root before starting or restarting the backend.

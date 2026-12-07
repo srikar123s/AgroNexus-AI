@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'farmer' CHECK (role IN ('farmer', 'advisor', 'admin')),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    session_version INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -18,6 +19,19 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
     user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     expires_at REAL NOT NULL,
     used_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS google_accounts (
+    google_subject TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL UNIQUE REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS google_login_handoffs (
+    code_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    browser_challenge TEXT NOT NULL,
+    link_subject TEXT,
+    expires_at REAL NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS weather_cache (

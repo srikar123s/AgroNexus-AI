@@ -42,6 +42,8 @@ def initialize_database(database_path: str | Path | None = None) -> Path:
             "ALTER TABLE farms ADD COLUMN block_name TEXT",
             "ALTER TABLE users ADD COLUMN username TEXT",
             "ALTER TABLE users ADD COLUMN phone TEXT",
+            "ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE google_login_handoffs ADD COLUMN link_subject TEXT",
         ):
             try:
                 connection.execute(statement)

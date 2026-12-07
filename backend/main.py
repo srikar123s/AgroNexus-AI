@@ -43,6 +43,7 @@ from services.seed import seed_database
 from services import cultivation
 from ml.disease_evidence import analyze_disease_evidence
 from auth import current_user, create_token, hash_password, verify_password
+from google_auth import GOOGLE_ONLY_PASSWORD, router as google_auth_router
 from config import ALLOWED_ORIGINS, AUTH_MODE, JWT_TTL_MINUTES, RESET_TOKEN_TTL_MINUTES, RATE_LIMIT_PER_MINUTE
 from services.weather import get_weather
 
@@ -140,6 +141,7 @@ app = FastAPI(
     description="Software-only agricultural decision support for crop planning, monitoring, recommendations, and outcome learning.",
     lifespan=lifespan,
 )
+app.include_router(google_auth_router)
 
 
 async def _rate_dispatch(request: Request, call_next):
@@ -330,14 +332,20 @@ def login(payload: AuthRequest) -> dict[str, Any]:
         "username": user["username"],
         "phone": user["phone"],
         "role": user["role"],
-        "access_token": create_token(user["user_id"], user["role"], JWT_TTL_MINUTES * 60),
+        "access_token": create_token(
+            user["user_id"], user["role"], JWT_TTL_MINUTES * 60, session_version=user["session_version"],
+        ),
     }
 
 
 @app.post("/api/auth/password-reset/request")
 def request_password_reset(payload: ResetRequest) -> dict[str, Any]:
     with connect() as db:
-        user = db.execute("SELECT user_id FROM users WHERE email = ?", (payload.email.strip().lower(),)).fetchone()
+        db.execute("BEGIN IMMEDIATE")
+        user = db.execute(
+            "SELECT user_id FROM users WHERE email = ? AND password_hash != ?",
+            (payload.email.strip().lower(), GOOGLE_ONLY_PASSWORD),
+        ).fetchone()
         if not user:
             return {"status": "accepted"}
         raw = secrets.token_urlsafe(32)
@@ -350,10 +358,16 @@ def request_password_reset(payload: ResetRequest) -> dict[str, Any]:
 def confirm_password_reset(payload: ResetConfirmRequest) -> dict[str, str]:
     token_hash = hashlib.sha256(payload.token.encode()).hexdigest()
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?", (token_hash, time.time())).fetchone()
         if not row:
             raise HTTPException(status_code=400, detail="Invalid or expired reset token")
-        db.execute("UPDATE users SET password_hash = ? WHERE user_id = ?", (hash_password(payload.password), row["user_id"]))
+        updated = db.execute(
+            "UPDATE users SET password_hash = ? WHERE user_id = ? AND password_hash != ?",
+            (hash_password(payload.password), row["user_id"], GOOGLE_ONLY_PASSWORD),
+        )
+        if not updated.rowcount:
+            raise HTTPException(status_code=400, detail="Invalid or expired reset token")
         db.execute("UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE token_hash = ?", (token_hash,))
     return {"status": "password_updated"}
 

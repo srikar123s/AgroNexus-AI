@@ -12,10 +12,35 @@ operator can copy it to the confirmation request.
 
 The frontend opens on a public welcome page and supports registration with an
 email, username, password, and optional phone number. Existing users can log in
-with any of those identifiers. Google sign-in is OAuth-ready through the
-`VITE_GOOGLE_AUTH_URL` frontend setting, but production use still requires a
-server-side Google callback and ID-token verification. A Google API key must
-not be placed in the frontend or used as an OAuth client secret.
+with any of those identifiers.
+
+### Google sign-in
+
+Create an OAuth 2.0 **Web application** client in Google Cloud Console.
+For the default local setup, register this exact **Authorized redirect URI**.
+
+```text
+http://127.0.0.1:8000/api/auth/google/callback
+```
+
+Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the project-root `.env`
+file. The backend reads these Google settings from its environment or that file.
+Run the API at `http://127.0.0.1:8000` and open the frontend at
+`http://localhost:5173`, then select **Continue with Google**. If the Google app
+is in testing mode, add your Google account to its test users. [Google OAuth setup](https://developers.google.com/identity/protocols/oauth2/web-server)
+
+For other origins, update `GOOGLE_REDIRECT_URI`, `GOOGLE_FRONTEND_URL`,
+`ALLOWED_ORIGINS` in the backend process, and `VITE_API_URL` in the frontend
+configuration. Register the exact callback URI with Google. Keep the client
+secret on the backend.
+
+For farmer accounts with a matching verified Gmail address, **Continue with
+Google** signs in directly and keeps the existing AgroNexus account and farm
+records. On the first automatic link, AgroNexus disables the old password and
+expires outstanding sessions and reset links because password signup did not
+verify mailbox ownership. Already-linked accounts retain their sign-in methods.
+Other email domains and privileged accounts still require the current
+AgroNexus password when first linking. [Google email verification guidance](https://developers.google.com/identity/sign-in/web/backend-auth)
 
 The in-process rate limiter is intentionally simple and safe for a single
 instance. Use an API gateway or shared Redis limiter when horizontally scaling.

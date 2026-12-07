@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import CultivationPlan from './components/CultivationPlan'
 import './index.css'
@@ -101,17 +101,36 @@ function WelcomeScreen({ onLogin, onJoin }) {
   )
 }
 
-function AuthScreen({ mode, setMode, onSuccess, onBack }) {
+const GOOGLE_VERIFIER = 'agronexus-google-verifier'
+const toHex = (bytes) => Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')
+
+function AuthScreen({ mode, setMode, onSuccess, onBack, googleError, googleLink }) {
   const [form, setForm] = useState({ email: '', username: '', phone: '', password: '' })
-  const [error, setError] = useState('')
+  const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
-  const googleAuthUrl = import.meta.env.VITE_GOOGLE_AUTH_URL
+
+  async function startGoogleSignIn() {
+    setError('')
+    try {
+      const verifier = toHex(crypto.getRandomValues(new Uint8Array(32)))
+      const challenge = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+      sessionStorage.setItem(GOOGLE_VERIFIER, verifier)
+      window.location.assign(api.googleSignInUrl(toHex(new Uint8Array(challenge))))
+    } catch {
+      setError('Open AgroNexus on localhost or HTTPS with browser storage enabled to use Google sign-in.')
+    }
+  }
 
   async function submit(event) {
     event.preventDefault()
     setError('')
     setBusy(true)
     try {
+      if (googleLink) {
+        const account = await api.exchangeGoogleSignIn(googleLink.code, googleLink.verifier, form.password)
+        onSuccess(account)
+        return
+      }
       const result = mode === 'login'
         ? await api.login({ email: form.email, password: form.password })
         : await api.register(form)
@@ -124,6 +143,26 @@ function AuthScreen({ mode, setMode, onSuccess, onBack }) {
     }
   }
 
+  if (googleLink) {
+    return (
+      <main className="auth-page">
+        <button className="auth-back" type="button" onClick={onBack}>Cancel</button>
+        <div className="auth-card">
+          <h1>Link your Google account</h1>
+          <p className="auth-intro">Enter your current AgroNexus password for {googleLink.email}. After linking, you can sign in with Google.</p>
+          {error && <div className="auth-error" role="alert">{error}</div>}
+          <form onSubmit={submit} className="auth-form">
+            <label>AgroNexus password<input required minLength="8" maxLength="128" type="password" autoComplete="current-password"
+              value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
+            <button className="primary-cta auth-submit" disabled={busy} type="submit">
+              {busy ? 'Linking…' : 'Link Google and sign in'}
+            </button>
+          </form>
+        </div>
+      </main>
+    )
+  }
+
   return (
     <main className="auth-page">
       <button className="auth-back" type="button" onClick={onBack}>← Back to AgroNexus</button>
@@ -132,7 +171,7 @@ function AuthScreen({ mode, setMode, onSuccess, onBack }) {
         <span className="welcome-kicker">{mode === 'login' ? 'Welcome back' : 'Start your farm journey'}</span>
         <h1>{mode === 'login' ? 'Log in to your farm' : 'Create your farmer account'}</h1>
         <p className="auth-intro">{mode === 'login' ? 'Continue with your saved farm plans and guidance.' : 'Join free and keep your farm decisions in one place.'}</p>
-        {error && <div className="auth-error">{error}</div>}
+        {(error ?? googleError) && <div className="auth-error">{error ?? googleError}</div>}
         <form onSubmit={submit} className="auth-form">
           {mode === 'login' ? (
             <label>Username, phone, or email<input required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@example.com" /></label>
@@ -147,11 +186,10 @@ function AuthScreen({ mode, setMode, onSuccess, onBack }) {
           <button className="primary-cta auth-submit" disabled={busy} type="submit">{busy ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'} <span>→</span></button>
         </form>
         <div className="auth-divider"><span>or</span></div>
-        <button className="google-button" type="button" onClick={() => googleAuthUrl ? (window.location.href = googleAuthUrl) : setError('Google sign-in is not configured yet. Add VITE_GOOGLE_AUTH_URL after the Google OAuth setup.')}>
+        <button className="google-button" type="button" onClick={startGoogleSignIn}>
           <strong>G</strong> Continue with Google
         </button>
         <p className="auth-switch">{mode === 'login' ? 'New to AgroNexus?' : 'Already have an account?'} <button type="button" onClick={() => { setError(''); setMode(mode === 'login' ? 'register' : 'login') }}>{mode === 'login' ? 'Join now' : 'Log in'}</button></p>
-        <small className="auth-note">Google sign-in uses OAuth client credentials, not a private API key. Never place a Google client secret in this frontend.</small>
       </div>
     </main>
   )
@@ -174,6 +212,44 @@ export default function App() {
   }, [activePage])
   const [authView, setAuthView] = useState(() => localStorage.getItem('agronexus-access-token') ? 'app' : 'welcome')
   const [authMode, setAuthMode] = useState('login')
+  const [googleError, setGoogleError] = useState('')
+  const [googleLink, setGoogleLink] = useState(null)
+  const googleCallbackHandled = useRef(false)
+
+  function finishGoogleSignIn(result) {
+    localStorage.removeItem('agronexus-v2-farm')
+    sessionStorage.removeItem('agronexus-plan-field')
+    sessionStorage.removeItem('agronexus-plan-history')
+    setIdentity(null)
+    localStorage.setItem('agronexus-access-token', result.access_token)
+    localStorage.setItem('agronexus-user', JSON.stringify(result))
+    setGoogleLink(null)
+    setAuthView('app')
+  }
+
+  useEffect(() => {
+    if (googleCallbackHandled.current) return
+    const fragment = new URLSearchParams(window.location.hash.slice(1))
+    const code = fragment.get('google_code')
+    const callbackError = fragment.get('google_error')
+    if (!code && !callbackError) return
+    googleCallbackHandled.current = true
+    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    const verifier = sessionStorage.getItem(GOOGLE_VERIFIER)
+    sessionStorage.removeItem(GOOGLE_VERIFIER)
+    setAuthView('auth')
+    if (callbackError || !verifier) {
+      setGoogleError(callbackError || 'Google sign-in must be completed in the tab where you started it.')
+      return
+    }
+    api.exchangeGoogleSignIn(code, verifier).then((result) => {
+      if (result.requires_password) {
+        setGoogleLink({ code, verifier, email: result.email })
+      } else {
+        finishGoogleSignIn(result)
+      }
+    }).catch((err) => setGoogleError(err.message))
+  }, [])
   const handleLogout = () => {
     localStorage.removeItem('agronexus-access-token')
     localStorage.removeItem('agronexus-user')
@@ -594,7 +670,9 @@ export default function App() {
     return <WelcomeScreen onLogin={() => { setAuthMode('login'); setAuthView('auth') }} onJoin={() => { setAuthMode('register'); setAuthView('auth') }} />
   }
   if (authView === 'auth') {
-    return <AuthScreen mode={authMode} setMode={setAuthMode} onBack={() => setAuthView('welcome')} onSuccess={() => setAuthView('app')} />
+    return <AuthScreen mode={authMode} setMode={setAuthMode} googleError={googleError} googleLink={googleLink}
+      onBack={() => { setGoogleLink(null); setAuthView('welcome') }}
+      onSuccess={googleLink ? finishGoogleSignIn : () => setAuthView('app')} />
   }
 
   // Important event and risk alerts

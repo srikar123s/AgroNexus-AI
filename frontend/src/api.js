@@ -21,6 +21,13 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  googleSignInUrl: (challenge) => {
+    const params = new URLSearchParams({ browser_challenge: challenge, frontend_origin: window.location.origin })
+    return `${API_BASE}/api/auth/google/start?${params}`
+  },
+  exchangeGoogleSignIn: (code, verifier, password) => request('/api/auth/google/exchange', {
+    method: 'POST', body: JSON.stringify({ code, verifier, password }),
+  }),
   register: async (data) => {
     const payload = {
       ...data,

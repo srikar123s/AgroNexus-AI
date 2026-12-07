@@ -40,11 +40,14 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
-def create_token(subject: str, role: str, ttl_seconds: int, token_type: str = "access") -> str:
+def create_token(subject: str, role: str, ttl_seconds: int, token_type: str = "access", *, session_version: int = 0) -> str:
     if not JWT_SECRET:
         raise RuntimeError("JWT_SECRET must be configured when AUTH_MODE=required")
     header = _b64(json.dumps({"alg": ALGORITHM, "typ": "JWT"}, separators=(",", ":")).encode())
-    payload = _b64(json.dumps({"sub": subject, "role": role, "type": token_type, "exp": int(time.time()) + ttl_seconds}, separators=(",", ":")).encode())
+    payload = _b64(json.dumps({
+        "sub": subject, "role": role, "type": token_type, "exp": int(time.time()) + ttl_seconds,
+        "ver": session_version,
+    }, separators=(",", ":")).encode())
     signing = f"{header}.{payload}".encode()
     return f"{header}.{payload}.{_b64(hmac.new(JWT_SECRET.encode(), signing, hashlib.sha256).digest())}"
 
@@ -75,12 +78,15 @@ def current_user(authorization: str | None = Header(default=None)) -> dict[str, 
         return None
     with connect() as db:
         row = db.execute(
-            "SELECT user_id, email, username, phone, role, is_active FROM users WHERE user_id = ?",
+            "SELECT user_id, email, username, phone, role, is_active, session_version FROM users WHERE user_id = ?",
             (claims["sub"],),
         ).fetchone()
     if not row or not row["is_active"]:
         raise HTTPException(status_code=401, detail="User is inactive or unknown")
-    return dict(row)
+    user = dict(row)
+    if user.pop("session_version") != claims.get("ver", 0):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    return user
 
 
 def require_roles(*roles: str):
