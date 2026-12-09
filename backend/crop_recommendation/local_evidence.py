@@ -25,8 +25,11 @@ SEASON_PERIOD = {"kharif": "monsoon", "rabi": "winter", "summer": "pre_monsoon",
 def file_sha256(path):
     if not path.is_file():
         return None
+    digest = hashlib.sha256()
     with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+        for chunk in iter(lambda: source.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def season_key(value):

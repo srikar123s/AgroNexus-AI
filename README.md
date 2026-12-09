@@ -9,7 +9,7 @@ AgroNexus helps farmers screen crop options using available district evidence, r
 - Plant health checks from a camera or uploaded photo, using local models for the crops listed on the Plant health screen.
 - Planting-linked photo findings and next-step advice, with confirmed work and follow-ups saved in the field diary. Activity summarizes the farmer's own records.
 - Coordinate-based weather with provider, timestamp, and cache status, plus soil category lookups and a separate advanced evidence API.
-- Frozen V2 adaptive-research benchmarks, an isolated offline research specification, and a historical cultivation benchmark.
+- An optional Research lab for matched V2 simulator runs, the frozen legacy V2 comparison, and a historical cultivation benchmark.
 
 ## Stack and layout
 
@@ -77,6 +77,12 @@ finding. After doing the suggested step, confirm it and record how helpful it
 was. The adaptive record measures reported usefulness of monitoring or seeking
 advice. Live evidence-profile weights stay fixed pending validation of real
 field feedback.
+
+## Research lab
+
+Set the backend process environment variable `RESEARCH_LAB_ENABLED=true` and restart the API. After signing in, open **Research lab** in the sidebar. The setting defaults to off for farmer installations.
+
+The matched V2 replay runs fixed, outcome-only, ERP-only and joint policies on the same synthetic tomato scenarios with the same initial policy and simulated source costs. Each run uses isolated in-memory databases. The comparison reports prediction error for selected actions, simulated outcomes, best feasible choices, evidence cost, abstentions, and learner updates. It gives a descriptive comparison for the selected seed. See the [evaluation plan](docs/project_review/RESEARCH_EVALUATION_PLAN.md) for the separate third-pass experiment and real-field validation requirements.
 
 ## Validation
 

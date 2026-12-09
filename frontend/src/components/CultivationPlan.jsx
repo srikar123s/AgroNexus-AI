@@ -213,7 +213,7 @@ const sections = [
   { id: 'care', title: 'Next step', icon: ArrowRight },
 ]
 
-export default function CultivationPlan({ field, preferredSection, selectedCrop, onCultivationStarted, onFarmSetup, onCropSelection, onCheckPhoto }) {
+export default function CultivationPlan({ field, preferredSection, selectedCrop, onCultivationStarted, onFarmSetup, onCropSelection, onCheckPhoto, onOpenAdvisor }) {
   const fieldId = field?.field_id
   const [openingFromCropFinder] = useState(() => Boolean(selectedCrop))
   const [history, setHistory] = useState(null)
@@ -367,7 +367,7 @@ export default function CultivationPlan({ field, preferredSection, selectedCrop,
         {section === 'diary' && <Diary plan={plan} stages={stages} busy={busy} onSave={saveEntry} />}
         {section === 'guidance' && <Guidance plan={plan} />}
         {section === 'care' && <CropCare key={plan.id} plan={plan} onDiary={() => setSection('diary')}
-          onPhoto={() => onCheckPhoto(plan)} onDiaryChange={async () => {
+          onPhoto={() => onCheckPhoto(plan)} onOpenAdvisor={onOpenAdvisor} onDiaryChange={async () => {
             const updated = await api.getCultivationPlan(plan.id)
             setPlan((current) => current?.id === updated.id ? updated : current)
           }} />}

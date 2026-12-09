@@ -141,6 +141,28 @@ export const api = {
       method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
     }),
   getCropActivity: () => request('/api/crop-care/activity'),
+  getFieldAdvisorOverview: (fieldId, focus = 'crop_protection') =>
+    request(`/api/field-advisor/overview?field_id=${encodeURIComponent(fieldId)}&focus=${encodeURIComponent(focus)}`),
+  requestFieldAdvice: (data, key) =>
+    request('/api/field-advisor/advise', {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
+    }),
+  recordFieldWork: (adviceId, data) =>
+    request(`/api/field-advisor/advice/${encodeURIComponent(adviceId)}/work`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+  submitFieldFeedback: (adviceId, data, key) =>
+    request(`/api/field-advisor/advice/${encodeURIComponent(adviceId)}/feedback`, {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
+    }),
+  restoreFieldPriorities: (data) =>
+    request('/api/field-advisor/priorities/restore', {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+  getFieldAdvisorActivity: () => request('/api/field-advisor/activity'),
+  getResearchStatus: () => request('/api/research/status'),
+  runResearchBenchmark: (data) =>
+    request('/api/research/benchmarks', { method: 'POST', body: JSON.stringify(data) }),
   makeDecision: (data) =>
     request('/api/decisions', { method: 'POST', body: JSON.stringify(data) }),
   listDecisions: (farmId = '') =>

@@ -1,30 +1,34 @@
 import { useEffect, useRef, useState } from 'react'
-import { CalendarDays, Camera, ClipboardList, LayoutDashboard, LogOut, MapPin, Sprout } from 'lucide-react'
+import { CalendarDays, Camera, ClipboardList, Compass, FlaskConical, LayoutDashboard, LogOut, MapPin, Sprout } from 'lucide-react'
 import { api } from './api'
 import { Account, Brand, Welcome } from './components/Account'
 import { clearSession, readAccount, saveAccount, GOOGLE_VERIFIER } from './session'
 import { CropFinder, FarmFields, Overview } from './components/Workspace'
 import CultivationPlan from './components/CultivationPlan'
+import FieldAdvisor from './components/FieldAdvisor'
 import PlantHealth from './components/PlantHealth'
 import { CropActivity } from './components/CropCare'
+import ResearchLab from './components/ResearchLab'
 
 const pages = [
   { id: 'overview', label: 'Home', icon: LayoutDashboard },
   { id: 'fields', label: 'My fields', icon: MapPin },
   { id: 'crops', label: 'Find a crop', icon: Sprout },
   { id: 'cultivation', label: 'My crop', icon: CalendarDays },
+  { id: 'advisor', label: 'Field advisor', icon: Compass },
   { id: 'plant-health', label: 'Plant health', icon: Camera },
   { id: 'activity', label: 'Activity', icon: ClipboardList },
 ]
+const researchPage = { id: 'research', label: 'Research lab', icon: FlaskConical }
 
 function currentPage() {
   const id = window.location.hash.slice(1)
-  if (id === 'research') return 'plant-health'
-  return pages.find((page) => page.id === id)?.id ?? 'overview'
+  return id === researchPage.id || pages.some((page) => page.id === id) ? id : 'overview'
 }
 
 function Workspace({ account, onSignOut }) {
-  const [page, setPage] = useState(currentPage)
+  const [requestedPage, setPage] = useState(currentPage)
+  const [researchEnabled, setResearchEnabled] = useState(false)
   const [fields, setFields] = useState(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -34,6 +38,8 @@ function Workspace({ account, onSignOut }) {
   const [cropSection, setCropSection] = useState('')
   const [screenings, setScreenings] = useState({})
   const content = useRef(null)
+  const navigation = researchEnabled ? [...pages, researchPage] : pages
+  const page = requestedPage === 'research' && !researchEnabled ? 'overview' : requestedPage
 
   useEffect(() => {
     function sync() {
@@ -46,6 +52,16 @@ function Workspace({ account, onSignOut }) {
     }
     window.addEventListener('hashchange', sync)
     return () => window.removeEventListener('hashchange', sync)
+  }, [])
+
+  useEffect(() => {
+    let current = true
+    api.getResearchStatus().then(({ enabled }) => {
+      if (current) setResearchEnabled(enabled)
+    }).catch(() => {
+      if (current) setResearchEnabled(false)
+    })
+    return () => { current = false }
   }, [])
 
   useEffect(() => {
@@ -65,7 +81,8 @@ function Workspace({ account, onSignOut }) {
   const field = fields?.find((item) => item.field_id === fieldId)
     ?? fields?.find((item) => item.active) ?? fields?.[0]
 
-  function navigate(next) {
+  function navigate(next, section = '') {
+    if (next === 'cultivation') setCropSection(section)
     window.location.hash = next
   }
 
@@ -94,7 +111,8 @@ function Workspace({ account, onSignOut }) {
 
   const name = account.username || account.email || 'Farmer'
   const initial = name.trim().charAt(0).toUpperCase()
-  const title = pages.find((item) => item.id === page).label
+  const title = navigation.find((item) => item.id === page).label
+  const usesFields = page !== 'plant-health' && page !== 'research'
 
   return (
     <div className="app-shell">
@@ -104,8 +122,8 @@ function Workspace({ account, onSignOut }) {
       }}>Skip to content</a>
       <aside className="sidebar">
         <Brand href="#overview" />
-        <nav aria-label="Farm navigation">
-          {pages.map(({ id, label, icon: Icon }) => (
+        <nav aria-label="Farm navigation" className={researchEnabled ? 'nav-with-research' : undefined}>
+          {navigation.map(({ id, label, icon: Icon }) => (
             <a key={id} href={'#' + id} aria-current={page === id ? 'page' : undefined}>
               <Icon aria-hidden="true" size={19} />
               <span>{label}</span>
@@ -123,7 +141,7 @@ function Workspace({ account, onSignOut }) {
       <div className="app-body">
         <header className="toolbar">
           <span className="toolbar-title">{title}</span>
-          {fields?.length > 0 && (
+          {page !== 'research' && fields?.length > 0 && (
             <label className="field-picker">
               <MapPin size={16} aria-hidden="true" />
               <span className="field-picker-label">Field</span>
@@ -141,7 +159,7 @@ function Workspace({ account, onSignOut }) {
           </button>
         </header>
         <main className="workspace" id="main-content" tabIndex={-1} ref={content}>
-          {page !== 'plant-health' && error && (
+          {usesFields && error && (
             <div className="notice notice-error" role="alert">
               <p>{error}</p>
               <button className="btn btn-secondary" type="button" onClick={() => {
@@ -150,7 +168,7 @@ function Workspace({ account, onSignOut }) {
               }}>Retry</button>
             </div>
           )}
-          {page !== 'plant-health' && !fields && !error && <p className="panel loading" role="status">Loading your fields…</p>}
+          {usesFields && !fields && !error && <p className="panel loading" role="status">Loading your fields…</p>}
           {fields && (
             <>
               {page === 'overview' && <Overview key={field?.field_id} field={field} fields={fields} navigate={navigate} />}
@@ -170,10 +188,18 @@ function Workspace({ account, onSignOut }) {
                   selectedCrop={cropChoice?.fieldId === field?.field_id ? cropChoice?.crop : ''}
                   onCultivationStarted={() => setCropChoice((choice) => choice?.fieldId === field?.field_id ? null : choice)}
                   onFarmSetup={() => navigate('fields')} onCropSelection={() => navigate('crops')}
+                  onOpenAdvisor={() => navigate('advisor')}
                   onCheckPhoto={(plan) => {
                     setHealthCheck({ crop: plan.crop_name, cultivationId: plan.id, fieldId: plan.field_id })
                     navigate('plant-health')
                   }} />
+              )}
+              {page === 'advisor' && (
+                <FieldAdvisor key={field?.field_id} field={field}
+                  onAddField={() => navigate('fields')}
+                  onCheckPhoto={() => navigate('plant-health')}
+                  onOpenCrop={() => navigate('cultivation')}
+                  onOpenActivity={() => navigate('activity')} />
               )}
             </>
           )}
@@ -182,11 +208,11 @@ function Workspace({ account, onSignOut }) {
               cultivationId={healthCheck?.cultivationId} onDetach={() => setHealthCheck(null)}
               onBackToCrop={() => {
                 if (healthCheck?.fieldId) selectField(healthCheck.fieldId)
-                setCropSection('care')
-                navigate('cultivation')
+                navigate('cultivation', 'care')
               }} />
           )}
           {page === 'activity' && <CropActivity />}
+          {page === 'research' && <ResearchLab />}
         </main>
       </div>
     </div>

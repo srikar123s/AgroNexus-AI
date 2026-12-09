@@ -19,6 +19,7 @@ def setting(name: str, default: str = "") -> str:
 
 DATABASE_URL = setting("DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'database' / 'agronexus.db'}")
 AUTH_MODE = setting("AUTH_MODE", "demo").lower()  # demo or required
+RESEARCH_LAB_ENABLED = setting("RESEARCH_LAB_ENABLED", "false").lower() in {"true", "1"}
 # A process-local secret keeps demo auth usable without ever shipping a secret.
 # Hosted/required mode must provide JWT_SECRET explicitly.
 JWT_SECRET = setting("JWT_SECRET") or (

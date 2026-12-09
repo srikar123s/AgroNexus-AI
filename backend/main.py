@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 import uuid
@@ -27,25 +28,20 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from database.database import connect, initialize_database
-from services.adaptive_engine import (
-    create_decision,
-    evaluate_actions,
-    get_active_erp_profile,
-    get_scoring_config,
-    record_outcome,
-    update_scoring_config,
-)
-from services.benchmark import run_benchmark_suite, run_guided_closed_loop_demo
+from patent_v3.api import app as patent_workflow
 from crop_recommendation.catalog import catalog, catalog_summary
 from crop_recommendation.dataset_setup import dataset_setup_message, missing_crop_datasets
 from crop_recommendation.india_recommender import OBJECTIVES, recommend_crops
 from crop_recommendation.local_evidence import locations, soil_categories
 from services.seed import seed_database
-from services import crop_care, cultivation
+from services import crop_care, cultivation, field_advisor
 from ml import plant_health
 from auth import current_user, create_token, hash_password, verify_password
 from google_auth import GOOGLE_ONLY_PASSWORD, router as google_auth_router
-from config import ALLOWED_ORIGINS, AUTH_MODE, JWT_TTL_MINUTES, RESET_TOKEN_TTL_MINUTES, RATE_LIMIT_PER_MINUTE
+from config import (
+    ALLOWED_ORIGINS, AUTH_MODE, JWT_TTL_MINUTES, RATE_LIMIT_PER_MINUTE,
+    RESET_TOKEN_TTL_MINUTES, sqlite_path,
+)
 from services.weather import get_weather
 
 _rate_buckets: dict[str, list[float]] = {}
@@ -119,6 +115,34 @@ class CropFollowupRequest(BaseModel):
     note: str = Field(default="", max_length=1900)
 
 
+class FieldAdviceRequest(BaseModel):
+    field_id: str = Field(min_length=1, max_length=100)
+    focus: Literal["crop_protection", "irrigation_timing", "nutrient_care"] = "crop_protection"
+    crop: str | None = Field(default=None, max_length=80)
+    stage: str | None = Field(default=None, max_length=80)
+    condition: Literal["none", "low", "moderate", "high"] | None = None
+    severity_percent: float | None = Field(default=None, ge=0, le=100)
+    use_weather: bool = True
+    use_soil: bool = True
+    notes: str = Field(default="", max_length=1500)
+
+
+class FieldWorkRequest(BaseModel):
+    status: Literal["performed", "not_performed", "unknown"] = "performed"
+    actual_step_id: str | None = Field(default=None, max_length=100)
+
+
+class FieldFeedbackRequest(BaseModel):
+    helpfulness: Literal["helped", "partly", "did_not_help"]
+    note: str = Field(default="", max_length=1900)
+
+
+class RestorePrioritiesRequest(BaseModel):
+    focus: Literal["crop_protection", "irrigation_timing", "nutrient_care"] = "crop_protection"
+    target_version: int = Field(ge=1)
+    reason: str = Field(default="Restored earlier check priorities", max_length=400)
+
+
 def cultivation_owner(user: dict[str, Any] | None = Depends(current_user)) -> str:
     if user is None:
         raise HTTPException(status_code=401, detail="Log in to access cultivation plans.")
@@ -141,6 +165,9 @@ def cultivation_operation(operation, **arguments):
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    research_db = os.getenv("AGRONEXUS_PATENT_DB")
+    if research_db and research_db != ":memory:" and Path(research_db).resolve() == sqlite_path().resolve():
+        raise RuntimeError("Use a different SQLite file for synthetic research and existing AgroNexus data")
     initialize_database()
     with connect() as connection:
         seed_database(connection)
@@ -149,11 +176,15 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="AgroNexus AI API",
-    version="2.0.0",
+    version="3.0.0",
     description="Software-only agricultural decision support for crop planning, monitoring, recommendations, and outcome learning.",
     lifespan=lifespan,
 )
 app.include_router(google_auth_router)
+PATENT_ENABLED = bool(os.getenv("AGRONEXUS_PATENT_DB") or os.getenv("AGRONEXUS_PATENT_TOKEN"))
+if PATENT_ENABLED:
+    app.include_router(patent_workflow.router)
+
 
 
 async def _rate_dispatch(request: Request, call_next):
@@ -287,6 +318,10 @@ class BenchmarkRequest(BaseModel):
     seed: int = Field(default=42)
 
 
+class ResearchBenchmarkRequest(BenchmarkRequest):
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+
+
 def _bad_request(error: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(error))
 
@@ -384,31 +419,22 @@ def weather(latitude: float = Query(..., ge=-90, le=90), longitude: float = Quer
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    with connect() as connection:
-        seed_database(connection)
-        erp_rows = connection.execute(
-            "SELECT decision_type, version, sufficiency_threshold, inclusion_floor FROM erp_profiles WHERE is_active = 1"
-        ).fetchall()
-        acer_count = connection.execute("SELECT COUNT(*) AS cnt FROM acer_records").fetchone()["cnt"]
     return {
-        "status": "ok",
-        "service": "AgroNexus AI V2 Adaptive Decision API",
-        "version": "2.0.0",
-        "software_only": True,
-        "active_erp_profiles": [dict(r) for r in erp_rows],
-        "total_acer_records": acer_count,
-        "scoring_config": get_scoring_config(),
+        "status": "ok", "service": "AgroNexus AI API", "version": "3.0.0",
+        "software_only": True, "adaptive_engine": "patent-a0-a6",
+        "adaptive_mode": "synthetic_research" if PATENT_ENABLED else "not_configured",
+        "legacy_adaptive_history": "read_only",
     }
 
 
 @app.get("/api/config/scoring")
-def read_scoring_config() -> dict[str, float]:
-    return get_scoring_config()
+def read_scoring_config() -> None:
+    raise HTTPException(410, detail="V2 adaptive endpoint retired. See /docs for the configured A0–A6 research API.")
 
 
 @app.put("/api/config/scoring")
-def modify_scoring_config(payload: ScoringConfigRequest) -> dict[str, float]:
-    return update_scoring_config(payload.model_dump(exclude_none=True))
+def modify_scoring_config() -> None:
+    raise HTTPException(410, detail="V2 adaptive endpoint retired. See /docs for the configured A0–A6 research API.")
 
 
 @app.get("/api/locations")
@@ -678,6 +704,56 @@ def get_crop_care_activity(owner: str = Depends(cultivation_owner)) -> dict:
     return cultivation_operation(crop_care.get_activity, owner=owner)
 
 
+@app.get("/api/field-advisor/overview")
+def get_field_advisor_overview(
+    field_id: str = Query(min_length=1, max_length=100),
+    focus: Literal["crop_protection", "irrigation_timing", "nutrient_care"] = "crop_protection",
+    owner: str = Depends(cultivation_owner),
+) -> dict:
+    return cultivation_operation(field_advisor.get_overview, owner=owner, field_id=field_id, focus=focus)
+
+
+@app.post("/api/field-advisor/advise")
+def request_field_advice(
+    payload: FieldAdviceRequest,
+    owner: str = Depends(cultivation_owner),
+    key: str = Depends(cultivation_request_key),
+) -> dict:
+    return cultivation_operation(field_advisor.create_advice, owner=owner, key=key, **payload.model_dump())
+
+
+@app.post("/api/field-advisor/advice/{advice_id}/work")
+def record_field_work(
+    advice_id: str,
+    payload: FieldWorkRequest,
+    owner: str = Depends(cultivation_owner),
+) -> dict:
+    return cultivation_operation(field_advisor.record_work, owner=owner, advice_id=advice_id, **payload.model_dump())
+
+
+@app.post("/api/field-advisor/advice/{advice_id}/feedback")
+def submit_field_feedback(
+    advice_id: str,
+    payload: FieldFeedbackRequest,
+    owner: str = Depends(cultivation_owner),
+    key: str = Depends(cultivation_request_key),
+) -> dict:
+    return cultivation_operation(field_advisor.submit_feedback, owner=owner, key=key, advice_id=advice_id, **payload.model_dump())
+
+
+@app.post("/api/field-advisor/priorities/restore")
+def restore_field_priorities(
+    payload: RestorePrioritiesRequest,
+    owner: str = Depends(cultivation_owner),
+) -> dict:
+    return cultivation_operation(field_advisor.restore_priorities, owner=owner, **payload.model_dump())
+
+
+@app.get("/api/field-advisor/activity")
+def get_field_advisor_activity(owner: str = Depends(cultivation_owner)) -> dict:
+    return cultivation_operation(field_advisor.get_activity_summary, owner=owner)
+
+
 @app.post("/api/soil-tests", status_code=201)
 def create_soil_test(payload: SoilTestRequest, user: dict[str, Any] | None = Depends(current_user)) -> dict[str, Any]:
     with connect() as db:
@@ -690,158 +766,13 @@ def create_soil_test(payload: SoilTestRequest, user: dict[str, Any] | None = Dep
 
 
 @app.get("/api/erp/{decision_type}")
-def get_erp_details(decision_type: str) -> dict[str, Any]:
-    try:
-        with connect() as connection:
-            seed_database(connection)
-            active = get_active_erp_profile(connection, decision_type=decision_type)
-            history = connection.execute(
-                """SELECT erp_profile_id, version, sufficiency_threshold, inclusion_floor,
-                          is_active, created_at, created_by
-                   FROM erp_profiles
-                   WHERE decision_type = ?
-                   ORDER BY version DESC""",
-                (decision_type,),
-            ).fetchall()
-            logs = connection.execute(
-                """SELECT l.*, r.attribute_name
-                   FROM erp_update_logs l
-                   JOIN erp_requirements r ON l.erp_requirement_id = r.erp_requirement_id
-                   JOIN erp_profiles p ON r.erp_profile_id = p.erp_profile_id
-                   WHERE p.decision_type = ?
-                   ORDER BY l.created_at DESC LIMIT 50""",
-                (decision_type,),
-            ).fetchall()
-            return {
-                "active_profile": active["profile"],
-                "requirements": active["requirements"],
-                "version_history": [dict(h) for h in history],
-                "update_logs": [dict(lg) for lg in logs],
-            }
-    except (sqlite3.Error, ValueError) as error:
-        raise _bad_request(error) from error
+def get_erp_details() -> None:
+    raise HTTPException(410, detail="V2 adaptive endpoint retired. See /docs for the configured A0–A6 research API.")
 
 
 @app.post("/api/decisions", status_code=201)
-def make_decision(payload: DecisionRequest, user: dict[str, Any] | None = Depends(current_user)) -> dict[str, Any]:
-    if payload.decision_type == crop_care.DECISION_TYPE:
-        raise HTTPException(status_code=422, detail="Request advice from the saved planting.")
-    if user and user["role"] == "farmer":
-        with connect() as db:
-            owned = db.execute("SELECT 1 FROM farms WHERE farm_id = ? AND owner_id = ?", (payload.farm_id, user["user_id"])).fetchone()
-        if not owned:
-            raise HTTPException(status_code=404, detail="Farm not found")
-    context = {
-        "crop": payload.crop,
-        "crop_stage": payload.crop_stage,
-        "disease_severity": payload.disease_severity,
-        "rain_probability": payload.rain_probability,
-        "weather_rain_probability": payload.rain_probability,
-        "air_humidity": payload.air_humidity,
-        "temperature": payload.temperature,
-        "soil_fertility": payload.soil_fertility,
-        "budget": payload.budget,
-        "farmer_budget": payload.budget,
-        "resources": payload.resources,
-        "notes": payload.notes,
-        "region": payload.region,
-        "season": payload.season,
-        "scope": {
-            **(payload.scope or {}),
-            "farm_id": payload.farm_id,
-            "field_id": payload.field_id,
-            "region": payload.region or (payload.scope or {}).get("region"),
-            "season": payload.season or (payload.scope or {}).get("season"),
-            "crop_stage": payload.crop_stage,
-        },
-    }
-    evidence = [
-        {"attribute": "crop", "value": payload.crop, "quality": 0.95, "reliability": 0.90},
-        {"attribute": "crop_stage", "value": payload.crop_stage, "quality": 0.92, "reliability": 0.88},
-        {"attribute": "disease_severity", "value": payload.disease_severity, "quality": 0.90, "reliability": 0.90},
-        {
-            "attribute": "weather_rain_probability",
-            "value": payload.rain_probability,
-            "unit": "percent",
-            "quality": 0.95,
-            "reliability": 0.92,
-            "age_hours": payload.weather_age_hours,
-            "distance_km": payload.weather_distance_km,
-            "source_id": "agera5-weather-service-v1",
-        },
-        {
-            "attribute": "air_humidity",
-            "value": payload.air_humidity,
-            "unit": "percent",
-            "quality": 0.92,
-            "reliability": 0.90,
-            "age_hours": payload.weather_age_hours,
-            "distance_km": payload.weather_distance_km,
-            "source_id": "agera5-weather-service-v1",
-        },
-        {
-            "attribute": "temperature",
-            "value": payload.temperature,
-            "unit": "celsius",
-            "quality": 0.90,
-            "reliability": 0.90,
-            "age_hours": payload.weather_age_hours,
-            "distance_km": payload.weather_distance_km,
-            "source_id": "agera5-weather-service-v1",
-        },
-        {
-            "attribute": "soil_fertility",
-            "value": payload.soil_fertility,
-            "quality": 0.88,
-            "reliability": 0.90,
-            "source_id": "south-india-soil-master-v4",
-        },
-        {
-            "attribute": "farm_resources",
-            "value": payload.resources or "not recorded",
-            "quality": 0.85,
-            "reliability": 0.85,
-        },
-        {
-            "attribute": "farmer_budget",
-            "value": payload.budget,
-            "unit": "INR",
-            "quality": 0.92,
-            "reliability": 0.90,
-        },
-        {
-            "attribute": "auxiliary_wind_gust",
-            "value": 14.0,
-            "unit": "km/h",
-            "quality": 0.80,
-            "reliability": 0.80,
-            "age_hours": payload.weather_age_hours,
-            "distance_km": payload.weather_distance_km,
-        },
-        {
-            "attribute": "cosmetic_leaf_gloss",
-            "value": 0.5,
-            "quality": 0.75,
-            "reliability": 0.75,
-        },
-    ]
-    if payload.has_crop_image:
-        evidence.append({"attribute": "crop_image", "value": "uploaded", "quality": 0.80, "reliability": 0.80})
-
-    try:
-        with connect() as connection:
-            seed_database(connection)
-            return create_decision(
-                connection=connection,
-                farm_id=payload.farm_id,
-                field_id=payload.field_id,
-                context=context,
-                evidence=evidence,
-                decision_type=payload.decision_type,
-                enforce_inclusion_floor=payload.enforce_inclusion_floor,
-            )
-    except (sqlite3.Error, ValueError) as error:
-        raise _bad_request(error) from error
+def make_decision() -> None:
+    raise HTTPException(410, detail="V2 adaptive endpoint retired. See /docs for the configured A0–A6 research API.")
 
 
 @app.get("/api/decisions")
@@ -921,68 +852,8 @@ def get_decision_detail(decision_id: str) -> dict[str, Any]:
 
 
 @app.post("/api/decisions/{decision_id}/outcome")
-def submit_outcome(decision_id: str, payload: OutcomeRequest) -> dict[str, Any]:
-    try:
-        with connect() as connection:
-            seed_database(connection)
-            dec_pre = connection.execute(
-                "SELECT * FROM decisions WHERE decision_id = ?",
-                (decision_id,),
-            ).fetchone()
-            if dec_pre and dec_pre["decision_type"] == crop_care.DECISION_TYPE:
-                raise HTTPException(status_code=404, detail="Decision not found.")
-            dt_pre = str(dec_pre["decision_type"] or "disease_intervention") if dec_pre else "disease_intervention"
-            erp_before_bundle = get_active_erp_profile(connection, decision_type=dt_pre)
-            erp_weights_before = {r["attribute_name"]: round(float(r["weight"]), 4) for r in erp_before_bundle["requirements"]}
-
-            outcome_res = record_outcome(connection, decision_id, **payload.model_dump())
-
-            dec_row = connection.execute(
-                "SELECT * FROM decisions WHERE decision_id = ?",
-                (decision_id,),
-            ).fetchone()
-            if dec_row:
-                ctx = json.loads(dec_row["context_json"] or "{}")
-                dt = str(dec_row["decision_type"] or "disease_intervention")
-                suff = float(dec_row["evidence_sufficiency_score"] or 0.85)
-                erp_bundle = get_active_erp_profile(connection, decision_type=dt)
-                erp_weights = {r["attribute_name"]: round(float(r["weight"]), 4) for r in erp_bundle["requirements"]}
-                inc_floor = float(erp_bundle["profile"]["inclusion_floor"])
-
-                re_eval = evaluate_actions(
-                    connection=connection,
-                    decision_id=decision_id,
-                    context=ctx,
-                    sufficiency=suff,
-                    decision_type=dt,
-                    erp_weights=erp_weights,
-                    inclusion_floor=inc_floor,
-                )
-                prev_action_id = str(dec_row["selected_action_id"])
-                feasible_cands = [c for c in re_eval["candidates"] if c["feasible"]]
-                top_cand = re_eval["selected"]
-                # If the previous treatment performed worse than expected, highlight the best alternative intervention
-                if (
-                    top_cand
-                    and top_cand["action_id"] == prev_action_id
-                    and outcome_res["deviation"] <= -10.0
-                    and len(feasible_cands) > 1
-                ):
-                    alt_cands = [c for c in feasible_cands if c["action_id"] != prev_action_id]
-                    suggested_new = alt_cands[0] if alt_cands else top_cand
-                else:
-                    suggested_new = top_cand
-
-                outcome_res["suggested_new_treatment"] = suggested_new
-                outcome_res["updated_alternatives"] = re_eval["candidates"]
-                outcome_res["context_summary"] = ctx
-                outcome_res["erp_weights_before"] = erp_weights_before
-                outcome_res["erp_weights_after"] = erp_weights
-                outcome_res["erp_version_after"] = erp_bundle["profile"]["version"]
-
-            return outcome_res
-    except (sqlite3.Error, ValueError) as error:
-        raise _bad_request(error) from error
+def submit_outcome() -> None:
+    raise HTTPException(410, detail="V2 adaptive endpoint retired. See /docs for the configured A0–A6 research API.")
 
 
 @app.get("/api/acer")
@@ -990,7 +861,6 @@ def get_acer_ledger(decision_type: str = Query(default="disease_intervention")) 
     if decision_type == crop_care.DECISION_TYPE:
         raise HTTPException(status_code=404, detail="Ledger not found.")
     with connect() as connection:
-        seed_database(connection)
         acers = connection.execute(
             """SELECT r.*, a.name AS action_name
                FROM acer_records r
@@ -1034,22 +904,22 @@ def get_acer_ledger(decision_type: str = Query(default="disease_intervention")) 
 
 
 @app.post("/api/demo/closed-loop")
-def execute_closed_loop_demo() -> dict[str, Any]:
-    if AUTH_MODE == "required":
-        raise HTTPException(status_code=404, detail="Not found")
-    try:
-        with connect() as connection:
-            seed_database(connection)
-            return run_guided_closed_loop_demo(connection)
-    except (sqlite3.Error, ValueError) as error:
-        raise _bad_request(error) from error
+def execute_closed_loop_demo() -> None:
+    raise HTTPException(410, detail="V2 adaptive endpoint retired. See /docs for the configured A0–A6 research API.")
 
 
 @app.post("/api/benchmarks/run")
-def execute_benchmarks(payload: BenchmarkRequest) -> dict[str, Any]:
-    if AUTH_MODE == "required":
-        raise HTTPException(status_code=404, detail="Not found")
-    try:
-        return run_benchmark_suite(cycles=payload.cycles, seed=payload.seed)
-    except Exception as error:
-        raise _bad_request(error) from error
+def execute_benchmarks() -> None:
+    raise HTTPException(410, detail="V2 adaptive endpoint retired. See /docs for the configured A0–A6 research API.")
+
+
+@app.get("/api/research/status")
+def research_status(user: dict[str, Any] | None = Depends(current_user)) -> dict[str, Any]:
+    # The old client only understands the retired V2 benchmark result shape.
+    return {"enabled": False, "patent_api_available": PATENT_ENABLED and user is not None,
+            "mode": "synthetic_research", "docs": "/docs" if PATENT_ENABLED else None}
+
+
+@app.post("/api/research/benchmarks")
+def execute_research_benchmark() -> None:
+    raise HTTPException(410, detail="V2 adaptive endpoint retired. See /docs for the configured A0–A6 research API.")

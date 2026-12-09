@@ -122,6 +122,8 @@ progress::-moz-progress-bar { background: #45785a; border-radius: 12px; }
 .form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 label { display: grid; min-width: 0; align-content: start; gap: 5px; color: var(--ink); font-size: .87rem; font-weight: 680; }
 label .optional { display: inline; }
+.checkbox-row { display: flex; align-items: center; gap: 10px; font-weight: 550; padding: 6px 0; cursor: pointer; }
+.checkbox-row input { width: 18px; height: 18px; min-height: 18px; accent-color: var(--green); flex-shrink: 0; }
 input, select, textarea { width: 100%; min-width: 0; min-height: 43px; padding: 8px 10px; border: 1px solid #ccd8cc; border-radius: 8px; background: var(--paper); color: var(--ink); font-weight: 450; }
 input::placeholder { color: #69796b; }
 input:disabled, select:disabled { background: #f4f6f2; color: #596959; }
@@ -188,6 +190,8 @@ table { border-collapse: collapse; width: 100%; text-align: left; font-size: .88
 th, td { padding: 9px 10px; border-bottom: 1px solid var(--line); }
 thead { background: #edf3ea; }
 td { white-space: nowrap; }
+.research-report { min-width: 0; }
+.research-results { overflow-x: auto; }
 
 .welcome { max-width: 1440px; margin: auto; padding: 0 clamp(20px, 5vw, 82px) 42px; }
 .welcome-header { display: flex; min-height: 84px; justify-content: space-between; align-items: center; gap: 14px; }
@@ -223,6 +227,7 @@ td { white-space: nowrap; }
   .sidebar { position: static; height: auto; gap: 13px; padding: 12px 12px 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .sidebar .brand { margin-inline: 2px; }
   .sidebar nav { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .sidebar nav.nav-with-research { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .sidebar nav a { justify-content: center; flex-direction: column; gap: 4px; padding: 6px 3px; min-height: 49px; text-align: center; line-height: 1.15; font-size: .82rem; }
   .sidebar-account { display: none; }
   .mobile-signout { display: grid; margin-left: auto; }

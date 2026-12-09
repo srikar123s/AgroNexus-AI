@@ -36,7 +36,7 @@ function Followup({ onSave, busy }) {
   )
 }
 
-export default function CropCare({ plan, onDiary, onPhoto, onDiaryChange }) {
+export default function CropCare({ plan, onDiary, onPhoto, onOpenAdvisor, onDiaryChange }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -98,6 +98,7 @@ export default function CropCare({ plan, onDiary, onPhoto, onDiaryChange }) {
           <div className="form-actions">
             <button className="text-button" type="button" onClick={onDiary}>Add a field note</button>
             <button className="text-button" type="button" onClick={onPhoto}>Check a plant photo</button>
+            {onOpenAdvisor && <button className="text-button" type="button" onClick={onOpenAdvisor}>Open Field advisor (weather &amp; soil)</button>}
           </div>
           <form className="form-stack" onSubmit={(event) => {
             event.preventDefault()
@@ -163,12 +164,19 @@ export default function CropCare({ plan, onDiary, onPhoto, onDiaryChange }) {
 
 export function CropActivity() {
   const [data, setData] = useState(null)
+  const [advisorData, setAdvisorData] = useState(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     let current = true
-    api.getCropActivity().then((result) => {
-      if (current) setData(result)
+    Promise.all([
+      api.getCropActivity(),
+      api.getFieldAdvisorActivity().catch(() => null),
+    ]).then(([result, advisor]) => {
+      if (current) {
+        setData(result)
+        setAdvisorData(advisor)
+      }
     }).catch((err) => {
       if (current) setError(err.message)
     })
@@ -184,16 +192,36 @@ export function CropActivity() {
       </div>}
       {data && <>
         <section className="panel form-stack">
-          <h2>Your records</h2>
+          <h2>Your crop diary checks</h2>
           <dl className="activity-grid">
             <div><dt>Saved photo checks</dt><dd>{data.photos}</dd></div>
-            <div><dt>Advice requests</dt><dd>{data.checks}</dd></div>
+            <div><dt>Quick advice requests</dt><dd>{data.checks}</dd></div>
             <div><dt>Requests needing more information</dt><dd>{data.needs_more_information}</dd></div>
             <div><dt>Completed follow-ups</dt><dd>{data.followups}</dd></div>
           </dl>
         </section>
+        {advisorData && <section className="panel form-stack">
+          <h2>Field advisor summary</h2>
+          <dl className="activity-grid">
+            <div><dt>Field advisor requests</dt><dd>{advisorData.advisories_given}</dd></div>
+            <div><dt>Work steps recorded</dt><dd>{advisorData.steps_recorded}</dd></div>
+            <div><dt>Completed follow-ups</dt><dd>{advisorData.followups_completed}</dd></div>
+            <div><dt>Low-priority checks skipped</dt><dd>{advisorData.checks_skipped}</dd></div>
+            <div><dt>Check priority updates</dt><dd>{advisorData.priority_updates}</dd></div>
+          </dl>
+          {advisorData.followups_completed > 0 && advisorData.prediction_error != null && (
+            <details className="evidence-details">
+              <summary>How close were the Field advisor estimates?</summary>
+              <p>Average difference from what you reported, scored from 0 to 100 for how helpful each step was.</p>
+              <p>Estimate using your past field history: <strong>{advisorData.prediction_error.toFixed(1)} points</strong></p>
+              {advisorData.starting_error != null && (
+                <p>Baseline estimate without local weather/soil weighting: <strong>{advisorData.starting_error.toFixed(1)} points</strong></p>
+              )}
+            </details>
+          )}
+        </section>}
         {data.followups > 0 && <details className="panel evidence-details">
-          <summary>How close were the estimates?</summary>
+          <summary>How close were the quick diary estimates?</summary>
           <p>Average difference from what you reported, scored from 0 to 100 for how helpful each step was.</p>
           <p>Estimate using earlier feedback <strong>{data.prediction_error.toFixed(1)} points</strong></p>
           <p>Starting estimate <strong>{data.fixed_prior_error.toFixed(1)} points</strong></p>

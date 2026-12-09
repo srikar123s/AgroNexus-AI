@@ -1,0 +1,191 @@
+{
+  "configuration_status": "patent_section_7_22_illustrative_simulation_only",
+  "validated_parameters": [],
+  "profile_id": "tomato-crop-health-patent-sim-v1",
+  "scope": {
+    "environment": "simulation",
+    "crop": "tomato",
+    "metric": "day7_synthetic_crop_condition_v1",
+    "grouping": "independent_simulated_trajectory"
+  },
+  "metric": {
+    "unit": "percent",
+    "lower": 0,
+    "upper": 100,
+    "min_followup_seconds": 518400,
+    "max_followup_seconds": 691200,
+    "method": "blinded_sim_day7"
+  },
+  "sources": {
+    "sim_scout": {
+      "reliability": 0.95,
+      "attributes": [
+        "stage",
+        "severity"
+      ],
+      "scope_kind": "field"
+    },
+    "sim_weather": {
+      "reliability": 0.9,
+      "attributes": [
+        "rain",
+        "humidity"
+      ],
+      "scope_kind": "zone"
+    },
+    "sim_soil": {
+      "reliability": 0.9,
+      "attributes": [
+        "soil_moisture"
+      ],
+      "scope_kind": "field"
+    }
+  },
+  "quality_tiers": {
+    "checked": 1,
+    "incomplete": 0.5,
+    "invalid": 0
+  },
+  "core": {
+    "stage": {
+      "weight": 0.6,
+      "min_score": 0.7,
+      "max_age": 172800
+    },
+    "severity": {
+      "weight": 0.4,
+      "min_score": 0.7,
+      "max_age": 86400
+    }
+  },
+  "core_threshold": 0.8,
+  "optional": {
+    "rain": {
+      "weight": 0.3,
+      "max_age": 43200,
+      "max_distance": 20,
+      "min_context_score": 0.25
+    },
+    "humidity": {
+      "weight": 0.5,
+      "max_age": 86400,
+      "max_distance": 10,
+      "min_context_score": 0.25
+    },
+    "soil_moisture": {
+      "weight": 0.2,
+      "max_age": 86400,
+      "min_context_score": 0.25
+    }
+  },
+  "optional_threshold": 0.65,
+  "optional_min_count": 1,
+  "geometry": {
+    "reference": [
+      "stage",
+      "severity"
+    ],
+    "base_weights": {
+      "stage": 0.2,
+      "severity": 0.2,
+      "rain": 0.2,
+      "humidity": 0.2,
+      "soil_moisture": 0.2
+    },
+    "eta": 0.4,
+    "sigma": 0.3,
+    "radius": 0.6,
+    "k": 50,
+    "min_weight": 1.2,
+    "min_groups": 3,
+    "group_cap": 1,
+    "prior_strength": 2,
+    "min_prior_groups": 3,
+    "sigma_ref": 0.3,
+    "illustrative_prior": 60
+  },
+  "acquisition": {
+    "budget": 0.2,
+    "max_calls": 2,
+    "deadline_seconds": 30,
+    "cost_coefficient": 0.1,
+    "floor_enter": 0.15,
+    "floor_exit": 0.1
+  },
+  "actions": [
+    {
+      "id": "observe",
+      "version": 1,
+      "path": "basic",
+      "stages": [
+        "vegetative",
+        "flowering",
+        "fruiting"
+      ],
+      "requires": [],
+      "max_severity": 0.6,
+      "action_cost": 0.02,
+      "risk": 0
+    },
+    {
+      "id": "simulated_rain_sensitive_option",
+      "version": 1,
+      "path": "enhanced",
+      "stages": [
+        "vegetative",
+        "flowering",
+        "fruiting"
+      ],
+      "requires": [
+        "rain"
+      ],
+      "max_rain": 0.3,
+      "action_cost": 0.08,
+      "risk": 0.02
+    }
+  ],
+  "decision": {
+    "reserve": 0.45,
+    "action_cost_coefficient": 0.25,
+    "risk_coefficient": 0.25,
+    "uncertainty_coefficient": 0.05
+  },
+  "cnda": {
+    "pair": [
+      "rain",
+      "humidity"
+    ],
+    "min_groups": 5,
+    "min_weight": 2,
+    "min_abs_rho": 0.35,
+    "min_variance": 0.0001,
+    "min_coverage": 0.8,
+    "alpha_family": 0.05,
+    "confirmation_comparisons": 1,
+    "max_promotions_per_epoch": 1,
+    "information_gain_margin": 0.01,
+    "policy_gain_margin": 0.01,
+    "outcome_noninferiority_margin": 0.03,
+    "min_observations": 20,
+    "promotion_min_coverage_delta": 0.0,
+    "promotion_max_cost_delta": 0.0,
+    "promotion_max_forecast_loss_delta": 0.03
+  },
+  "transfer": {
+    "step": 0.04,
+    "epoch_total_variation": 0.1,
+    "lower": 0.1,
+    "upper": 0.7
+  },
+  "provenance": {
+    "document": "AgroNexus Patent Disclosure Review Draft, sections 7.17 and 7.22, pp. 46\u201349",
+    "unspecified_fixture_defaults": [
+      "six-to-eight-day synthetic measurement window and simulated method",
+      "source reliabilities, evidence freshness/distance, feature coverage, minimum kernel mass, group cap",
+      "acquisition budget, call count/duration, inclusion hysteresis, action ID and feasibility values",
+      "registered attribution pair, confirmation/promotion statistical method, prediction coverage and resource gates",
+      "support-based uncertainty coefficient and forecast-loss noninferiority margin"
+    ],
+    "field_validated": false
+  }
+}

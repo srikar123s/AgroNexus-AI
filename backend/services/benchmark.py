@@ -7,7 +7,9 @@ import random
 import sqlite3
 import time
 import uuid
+from contextlib import closing
 from pathlib import Path
+from statistics import mean
 from typing import Any
 
 import numpy as np
@@ -196,14 +198,7 @@ def _build_evidence_for_context(
 # 4-BASELINE MULTI-CYCLE BENCHMARK SUITE
 # ============================================================
 
-def run_benchmark_suite(cycles: int = 30, seed: int = 42) -> dict[str, Any]:
-    """
-    Compare the 4 Patent §11 configurations over `cycles` sequential decision cycles:
-      1. fixed_full_evidence      : Full evidence processed (no inclusion floor), no R update, no ERP update.
-      2. global_action_scoring    : Full evidence processed, global R(a) update (context_aware=False), no ERP update.
-      3. context_only_adaptation  : Updates R(a,c) contextually, but ERP weights remain static (no ERP update, no floor pruning).
-      4. agronexus_joint_adaptive : Full V2 system (inclusion floor + ADIE-1 + Sample-Gated BallTree CNDA + Joint R & ERP update).
-    """
+def _benchmark_scenarios(cycles: int, seed: int) -> list[dict[str, Any]]:
     rng = random.Random(seed)
 
     # Generate a reproducible sequence of field contexts:
@@ -244,6 +239,12 @@ def run_benchmark_suite(cycles: int = 30, seed: int = 42) -> dict[str, Any]:
             "noise": round(rng.uniform(-1.8, 1.8), 2),
         })
 
+    return scenario_sequence
+
+
+def run_benchmark_suite(cycles: int = 30, seed: int = 42) -> dict[str, Any]:
+    """Run the original V2 comparison of fixed, global, context-only and joint policies."""
+    scenario_sequence = _benchmark_scenarios(cycles, seed)
     configs = {
         "fixed_full_evidence": {
             "label": "Baseline 1: Fixed Full-Evidence",
@@ -482,6 +483,105 @@ def run_benchmark_suite(cycles: int = 30, seed: int = 42) -> dict[str, Any]:
                 < results["context_only_adaptation"]["mean_attributes_fetched"]
             ),
         },
+    }
+
+
+# ============================================================
+# MATCHED V2 REPLAY
+# ============================================================
+
+def run_matched_benchmark(cycles: int = 30, seed: int = 42) -> dict[str, Any]:
+    """Compare switches in the V2 engine on a shared, sequential simulator replay."""
+    scenarios = _benchmark_scenarios(cycles, seed)
+    scoring = ADIEScoringConfig()
+    arms = [
+        ("fixed", False, False),
+        ("outcome_only", True, False),
+        ("evidence_only", False, True),
+        ("joint", True, True),
+    ]
+    results = {}
+    for arm, learn_outcomes, learn_evidence in arms:
+        with closing(_create_isolated_db()) as connection:
+            results[arm] = _run_matched_arm(connection, scenarios, scoring, learn_outcomes, learn_evidence)
+    return {"cycles": cycles, "seed": seed, "protocol": "matched_v2_replay_v1", "results": results}
+
+
+def _run_matched_arm(
+    connection: sqlite3.Connection,
+    scenarios: list[dict[str, Any]],
+    scoring: ADIEScoringConfig,
+    learn_outcomes: bool,
+    learn_evidence: bool,
+) -> dict[str, Any]:
+    farm_id, field_id = _seed_test_farm(connection)
+    decision_type = "disease_intervention"
+    outcome_errors: list[float] = []
+    all_outcomes: list[float] = []
+    best_choices = abstentions = outcome_updates = evidence_updates = 0
+    evidence_cost = 0.0
+
+    for scenario in scenarios:
+        true_context = scenario["true_context"]
+        active = get_active_erp_profile(connection, decision_type)
+        floor = active["profile"]["inclusion_floor"]
+        acquired = {
+            req["attribute_name"]: req["acquisition_cost_factor"]
+            for req in active["requirements"]
+            if req["required"] or req["weight"] >= floor
+        }
+        # The same simulated forecast outages affect every policy.
+        if scenario["cycle"] % 11 == 0:
+            acquired.pop("weather_rain_probability")
+        evidence_cost += sum(acquired.values())
+        evidence = [
+            item for item in _build_evidence_for_context(true_context)
+            if item["attribute"] in acquired
+        ]
+        context = {item["attribute"]: item["value"] for item in evidence}
+        # Operating constraints are recorded before acquisition. Optional sensor
+        # values enter the decision only when acquired.
+        context.update(budget=true_context["budget"], resources=true_context["resources"])
+        decision = create_decision(
+            connection, farm_id, field_id, context, evidence,
+            decision_type=decision_type, context_aware=True, scoring_cfg=scoring,
+        )
+        action = decision["recommendation"]
+        if action is None:
+            abstentions += 1
+            all_outcomes.append(_simulate_true_agronomic_outcome(
+                "Request agronomist review", true_context, scenario["noise"],
+            ))
+            continue
+
+        observed = _simulate_true_agronomic_outcome(action["name"], true_context, scenario["noise"])
+        best_outcome = max(
+            _simulate_true_agronomic_outcome(option["name"], true_context)
+            for option in decision["alternatives"] if option["feasible"]
+        )
+        best_choices += _simulate_true_agronomic_outcome(action["name"], true_context) >= best_outcome
+        outcome_errors.append(abs(observed - action["expected_outcome"]))
+        all_outcomes.append(observed)
+        outcome = record_outcome(
+            connection=connection, decision_id=decision["decision_id"], observed_outcome=observed,
+            outcome_status="improved" if observed >= 68 else "worse" if observed < 52 else "unchanged",
+            outcome_measure_quality=0.92, feedback_completeness=0.92,
+            enable_r_update=learn_outcomes, enable_erp_update=learn_evidence,
+        )
+        outcome_updates += outcome["adaptive_update"]["r_updated"]
+        evidence_updates += outcome["adaptive_update"]["erp_updated"]
+
+    return {
+        "learn_outcomes": learn_outcomes,
+        "learn_evidence": learn_evidence,
+        "recommendations": len(outcome_errors),
+        "abstentions": abstentions,
+        "best_choices": best_choices,
+        "outcome_mae": round(mean(outcome_errors), 2) if outcome_errors else None,
+        "mean_outcome": round(mean(all_outcomes), 2),
+        "mean_evidence_cost": round(evidence_cost / len(scenarios), 2),
+        "outcome_updates": outcome_updates,
+        "evidence_updates": evidence_updates,
     }
 
 

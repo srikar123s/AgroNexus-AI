@@ -117,11 +117,21 @@ export function Overview({ field, fields, navigate }) {
         <PanelTitle icon={CalendarDays} title="Things to check" />
         <ul className="plant-findings">
           {overdue.length > 0 && <li>{overdue.length} unfinished {overdue.length === 1 ? 'task is' : 'tasks are'} past the planned date.</li>}
-          {waiting > 0 && <li>{waiting === 1 ? 'One completed step is' : waiting + ' completed steps are'} waiting for a follow-up in My crop.</li>}
-          {photoConcern && <li>Your latest photo check flagged possible signs of a problem. Open Next step in My crop to review what to do.</li>}
+          {waiting > 0 && <li>{waiting === 1 ? 'One completed step is' : waiting + ' completed steps are'} waiting for a follow-up.</li>}
+          {photoConcern && <li>Your latest photo check flagged possible signs of a problem.</li>}
           {rainAhead && <li>The forecast shows up to a {weather.rain_probability}% chance of rain in the next {weather.rain_probability_window_hours} hours. Check the forecast before planned field work.</li>}
         </ul>
-        {active && <button className="text-button" type="button" onClick={() => navigate('cultivation')}>Open my crop <ArrowRight size={16} /></button>}
+        {active && (photoConcern || waiting > 0 || overdue.length > 0) && <div className="form-actions">
+          {(photoConcern || waiting > 0) && <button className="text-button" type="button" onClick={() => navigate('advisor')}>
+            Open Field advisor <ArrowRight size={16} />
+          </button>}
+          {(photoConcern || waiting > 0) && <button className="text-button" type="button" onClick={() => navigate('cultivation', 'care')}>
+            Open quick crop check <ArrowRight size={16} />
+          </button>}
+          {overdue.length > 0 && <button className="text-button" type="button" onClick={() => navigate('cultivation', 'tasks')}>
+            Open crop tasks <ArrowRight size={16} />
+          </button>}
+        </div>}
       </section>}
       {field && <div className="overview-grid">
         <section className="panel overview-panel">
@@ -136,9 +146,14 @@ export function Overview({ field, fields, navigate }) {
               {latest && <small>Last diary entry {formatDate(latest.happened_on)}</small>}
             </div>
           )}
-          {active && <button className="text-button" type="button" onClick={() => navigate('cultivation')}>
-            View tasks and notes <ArrowRight size={16} />
-          </button>}
+          {active && <div className="form-actions">
+            <button className="text-button" type="button" onClick={() => navigate('cultivation')}>
+              View tasks and notes <ArrowRight size={16} />
+            </button>
+            <button className="text-button" type="button" onClick={() => navigate('advisor')}>
+              Ask Field advisor <ArrowRight size={16} />
+            </button>
+          </div>}
         </section>
         <section className="panel overview-panel">
           <PanelTitle icon={CloudSun} title="Field weather" status={currentWeather ? weather.provider_status === 'live' ? 'Just checked' : 'Last checked' : undefined} />

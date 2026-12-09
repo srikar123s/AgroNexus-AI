@@ -310,6 +310,52 @@ def test_closed_loop_demo_and_four_baseline_benchmark(tmp_path: Path, monkeypatc
     assert bench["benchmark_targets_verification"]["joint_outperforms_context_only_on_workload"] is True
 
 
+def test_research_lab_runs_matched_policies_without_writing_field_records(tmp_path: Path, monkeypatch):
+    test_db, _, _ = _setup_temp_db(tmp_path, monkeypatch)
+    client = TestClient(app)
+    path = "/api/research/benchmarks"
+    payload = {"cycles": 30, "seed": 42}
+    account = client.post("/api/auth/register", json={
+        "username": "researcher", "email": "researcher@example.test",
+        "password": "test-only-research-password",
+    })
+    assert account.status_code == 201
+    headers = {"Authorization": "Bearer " + account.json()["access_token"]}
+
+    monkeypatch.setattr("backend.main.RESEARCH_LAB_ENABLED", False)
+    assert client.get("/api/research/status", headers=headers).json() == {"enabled": False}
+    assert client.post(path, headers=headers, json=payload).status_code == 404
+
+    monkeypatch.setattr("backend.main.RESEARCH_LAB_ENABLED", True)
+    assert client.get("/api/research/status", headers=headers).json() == {"enabled": True}
+    assert client.post(path, json=payload).status_code == 401
+    assert client.post(path, headers=headers, json={**payload, "cycles": 101}).status_code == 422
+    response = client.post(path, headers=headers, json=payload)
+    assert response.status_code == 200
+    report = response.json()
+    assert report["protocol"] == "matched_v2_replay_v1"
+    assert report == client.post(path, headers=headers, json=payload).json()
+    results = report["results"]
+    for key, (learn_outcomes, learn_evidence) in {
+        "fixed": (False, False),
+        "outcome_only": (True, False),
+        "evidence_only": (False, True),
+        "joint": (True, True),
+    }.items():
+        arm = results[key]
+        assert arm["learn_outcomes"] is learn_outcomes
+        assert arm["learn_evidence"] is learn_evidence
+        assert (arm["outcome_updates"] > 0) is learn_outcomes
+        assert (arm["evidence_updates"] > 0) is learn_evidence
+        assert arm["abstentions"] == 2
+        assert arm["recommendations"] + arm["abstentions"] == payload["cycles"]
+        assert 0 <= arm["best_choices"] <= arm["recommendations"]
+
+    with db_mod.connect(test_db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM acer_records").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 0
+
+
 def test_fastapi_endpoints(tmp_path: Path, monkeypatch):
     test_db, _, _ = _setup_temp_db(tmp_path, monkeypatch)
     monkeypatch.setattr("backend.main.connect", lambda: db_mod.connect(test_db))
