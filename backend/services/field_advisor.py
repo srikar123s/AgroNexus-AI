@@ -482,26 +482,61 @@ def _plain_learning_summary(learning: dict | None) -> str:
     return "Your note was saved, though it could not be used to estimate future crop responses."
 
 
-def _historical_cases(db: sqlite3.Connection, owner: str, focus: str, crop: str, profile: dict) -> tuple[engine.Case, ...]:
-    rows = db.execute(
-        """SELECT seq, id, payload_json FROM field_advisor_events
-           WHERE owner_id = ? AND kind = 'outcome_record'
-           ORDER BY seq ASC""",
-        (owner,),
-    ).fetchall()
+def _district_key(field: sqlite3.Row) -> str:
+    district = (field["district_name"] or "").strip().lower()
+    state = (field["state_name"] or "").strip().lower()
+    return f"{state}|{district}" if district else ""
+
+
+def _cohort_id(owner: str, district_key: str, include_district: bool) -> str:
+    return f"district:{district_key}" if (include_district and district_key) else owner
+
+
+def _historical_cases(
+    db: sqlite3.Connection,
+    owner: str,
+    focus: str,
+    crop: str,
+    profile: dict,
+    *,
+    district_key: str = "",
+    include_district: bool = False,
+) -> tuple[engine.Case, ...]:
+    if include_district and district_key:
+        rows = db.execute(
+            """SELECT seq, owner_id, id, payload_json FROM field_advisor_events
+               WHERE kind = 'outcome_record'
+               ORDER BY seq ASC""",
+        ).fetchall()
+    else:
+        rows = db.execute(
+            """SELECT seq, owner_id, id, payload_json FROM field_advisor_events
+               WHERE owner_id = ? AND kind = 'outcome_record'
+               ORDER BY seq ASC""",
+            (owner,),
+        ).fetchall()
+    cohort = _cohort_id(owner, district_key, include_district)
+    crop_key = crop.strip().lower()
     cases: list[engine.Case] = []
     for row in rows:
         payload = json.loads(row["payload_json"])
         if payload.get("focus") != focus:
             continue
+        is_own = row["owner_id"] == owner
+        if not is_own:
+            if not (include_district and district_key and payload.get("shared_for_district") and payload.get("district_key") == district_key):
+                continue
+            if payload.get("crop", "").strip().lower() != crop_key:
+                continue
         action_id = payload["actual_action_id"]
         action_ver = int(payload["actual_action_version"])
-        pt = (profile["profile_id"], owner, crop.strip().lower(), action_id, action_ver, profile["scope"]["metric"])
+        pt = (profile["profile_id"], cohort, crop_key, action_id, action_ver, profile["scope"]["metric"])
+        owner_tag = hashlib.sha256(str(row["owner_id"]).encode()).hexdigest()[:8]
         cases.append(engine.Case(
             episode=payload["execution_id"],
             revision=int(payload["revision"]),
             seq=int(row["seq"]),
-            group=payload["group_id"],
+            group=f"{owner_tag}:{payload['group_id']}",
             partition=pt,
             context=tuple((k, v) for k, v in payload["context"]),
             y=float(payload["y"]) if payload.get("eligible") else 0.0,
@@ -622,13 +657,15 @@ def create_advice(
     severity_percent: float | None = None,
     use_weather: bool = True,
     use_soil: bool = True,
+    share_district_learning: bool = True,
     notes: str = "",
 ) -> dict:
     db.execute("BEGIN IMMEDIATE")
     digest = _digest({
         "field_id": field_id, "focus": focus, "crop": crop, "stage": stage,
         "condition": condition, "severity_percent": severity_percent,
-        "use_weather": use_weather, "use_soil": use_soil, "notes": notes.strip(),
+        "use_weather": use_weather, "use_soil": use_soil,
+        "share_district_learning": share_district_learning, "notes": notes.strip(),
     })
     prev = db.execute(
         "SELECT payload_json FROM field_advisor_events WHERE owner_id = ? AND kind = 'req_advice' AND id = ?",
@@ -817,14 +854,19 @@ def create_advice(
         elif "soil_moisture" in audit_sample:
             audit_evidence.append(soil_ev)
 
-    history = _historical_cases(db, owner, focus, crop_name, profile)
+    district_key = _district_key(field)
+    cohort = _cohort_id(owner, district_key, share_district_learning)
+    history = _historical_cases(
+        db, owner, focus, crop_name, profile,
+        district_key=district_key, include_district=share_district_learning,
+    )
     priors = {}
     for action in profile["actions"]:
-        pt = (profile["profile_id"], owner, crop_name.lower(), action["id"], action["version"], profile["scope"]["metric"])
+        pt = (profile["profile_id"], cohort, crop_name.lower(), action["id"], action["version"], profile["scope"]["metric"])
         priors[pt] = engine.a3_prior(history, watermark, pt, profile) or action.get("prior_score", 62.0)
 
     trace, context, chosen, estimates, rejected = engine.a0_to_a3(
-        tuple(initial_evidence), tuple(deliveries), scope_ctx, owner, history, watermark, priors, erp, 0.0, profile,
+        tuple(initial_evidence), tuple(deliveries), scope_ctx, cohort, history, watermark, priors, erp, 0.0, profile,
     )
     facts = dict(trace.selected_facts)
     audit_facts = engine.a0_resolve(tuple(audit_evidence), scope_ctx, profile)
@@ -862,7 +904,7 @@ def create_advice(
     similar_cases_summary = "Using vetted agricultural guidance while building local field history."
     if chosen:
         chosen_meta = next(a for a in profile["actions"] if a["id"] == chosen)
-        pt = (profile["profile_id"], owner, crop_name.lower(), chosen_meta["id"], chosen_meta["version"], profile["scope"]["metric"])
+        pt = (profile["profile_id"], cohort, crop_name.lower(), chosen_meta["id"], chosen_meta["version"], profile["scope"]["metric"])
         core = tuple((name, dict(context)[name]) for name in profile["geometry"]["reference"])
         baseline_ref = engine.a3_estimate(core, history, watermark, pt, {}, priors.get(pt), profile, mode="reference")
         est = estimates[chosen]
@@ -925,7 +967,7 @@ def create_advice(
 
     decision_record = None
     if chosen and recommended_step:
-        pt = (profile["profile_id"], owner, crop_name.lower(), chosen, recommended_step["version"], profile["scope"]["metric"])
+        pt = (profile["profile_id"], cohort, crop_name.lower(), chosen, recommended_step["version"], profile["scope"]["metric"])
         decision_record = {
             "id": advice_id,
             "partition": list(pt),
@@ -946,6 +988,8 @@ def create_advice(
         "cultivation_id": active_crop["id"] if active_crop else None,
         "focus": focus,
         "crop": crop_name,
+        "district_key": district_key,
+        "share_district_learning": share_district_learning,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "status": "recommendation" if chosen else "defer",
         "needs_detail_message": needs_detail_message,
@@ -1140,15 +1184,22 @@ def submit_feedback(
     next_seq = int(db.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM field_advisor_events").fetchone()[0])
 
     # Second adaptive branch: independent confirmation & deterioration monitoring.
+    district_key = advice.get("district_key", "")
+    share_district = bool(advice.get("share_district_learning", True))
+    cohort = _cohort_id(owner, district_key, share_district)
+    owner_tag = hashlib.sha256(str(owner).encode()).hexdigest()[:8]
     if eligible and dev_ref is not None:
-        all_cases = _historical_cases(db, owner, advice["focus"], advice["crop"], profile)
-        pt = (profile["profile_id"], owner, advice["crop"].strip().lower(), work["action_id"],
+        all_cases = _historical_cases(
+            db, owner, advice["focus"], advice["crop"], profile,
+            district_key=district_key, include_district=share_district,
+        )
+        pt = (profile["profile_id"], cohort, advice["crop"].strip().lower(), work["action_id"],
               int(work["action_version"]), profile["scope"]["metric"])
         anchor = engine.Case(
             episode=work["execution_id"],
             revision=revision,
             seq=next_seq,
-            group=f"{dec['group']}:{advice_id[:6]}",
+            group=f"{owner_tag}:{dec['group']}:{advice_id[:6]}",
             partition=pt,
             context=tuple(sorted(full_ctx.items())),
             y=y_obs,
@@ -1268,6 +1319,9 @@ def submit_feedback(
         "advice_id": advice_id,
         "execution_id": work["execution_id"],
         "focus": advice["focus"],
+        "crop": advice["crop"],
+        "district_key": district_key,
+        "shared_for_district": share_district,
         "erp_version": int(dec.get("erp_version", 1)),
         "group_id": f"{dec['group']}:{advice_id[:6]}",
         "actual_action_id": work["action_id"],

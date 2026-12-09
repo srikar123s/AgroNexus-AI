@@ -46,6 +46,7 @@ export default function FieldAdvisor({ field, onAddField, onCheckPhoto, onOpenCr
   const [condition, setCondition] = useState('')
   const [useWeather, setUseWeather] = useState(true)
   const [useSoil, setUseSoil] = useState(true)
+  const [shareDistrict, setShareDistrict] = useState(true)
   const [notes, setNotes] = useState('')
 
   const [helpfulness, setHelpfulness] = useState('')
@@ -96,6 +97,7 @@ export default function FieldAdvisor({ field, onAddField, onCheckPhoto, onOpenCr
       condition: condition || null,
       use_weather: useWeather,
       use_soil: useSoil,
+      share_district_learning: shareDistrict,
       notes,
     }
     try {
@@ -241,6 +243,10 @@ export default function FieldAdvisor({ field, onAddField, onCheckPhoto, onOpenCr
               <label className="checkbox-row">
                 <input type="checkbox" checked={useSoil} onChange={(e) => setUseSoil(e.target.checked)} disabled={busy} />
                 <span>Include soil moisture and fertility checks</span>
+              </label>
+              <label className="checkbox-row">
+                <input type="checkbox" checked={shareDistrict} onChange={(e) => setShareDistrict(e.target.checked)} disabled={busy} />
+                <span>Compare with anonymized field results in my district</span>
               </label>
             </div>
 

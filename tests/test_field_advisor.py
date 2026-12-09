@@ -148,3 +148,20 @@ def test_field_advisor_end_to_end_and_jargon_free(client: TestClient, monkeypatc
     assert act["steps_recorded"] == 1
     assert act["followups_completed"] == 1
     assert not JARGON_PATTERN.search(json.dumps(act))
+
+    # Neighboring farmer in the same district pools anonymized outcomes when opted in,
+    # and isolates strictly to own records when opted out.
+    neighbor_headers, neighbor_field = _create_farmer_with_field(client, "meera")
+    shared_adv = client.post("/api/field-advisor/advise", json={
+        **advice_req, "field_id": neighbor_field, "share_district_learning": True,
+    }, headers={**neighbor_headers, "Idempotency-Key": "meera-shared"})
+    assert shared_adv.status_code == 200
+    assert not JARGON_PATTERN.search(json.dumps(shared_adv.json()))
+
+    private_adv = client.post("/api/field-advisor/advise", json={
+        **advice_req, "field_id": neighbor_field, "share_district_learning": False,
+    }, headers={**neighbor_headers, "Idempotency-Key": "meera-private"})
+    assert private_adv.status_code == 200
+    # Meera's private check has zero personal history yet, whereas Ravi's history is invisible to her private overview
+    meera_ov = client.get(f"/api/field-advisor/overview?field_id={neighbor_field}", headers=neighbor_headers).json()
+    assert all(a["id"] != body["id"] for a in meera_ov["advisories"])

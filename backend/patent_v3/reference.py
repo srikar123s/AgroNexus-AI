@@ -1,10 +1,12 @@
 """A0–A6 computational core for the synthetic §7.22 profile. No external providers or database side effects."""
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from hashlib import sha256
 from json import dumps
 from math import atan2, cos, exp, fsum, isclose, isfinite, log, radians, sin, sqrt
+from threading import Lock
 import time
 
 try:
@@ -473,6 +475,36 @@ class HistoricalContextIndex:
         return sorted(ranked, key=lambda row: row[:3])[:k]
 
 
+_INDEX_CACHE: OrderedDict[tuple, HistoricalContextIndex] = OrderedDict()
+_INDEX_CACHE_LOCK = Lock()
+_MAX_INDEX_CACHE = 64
+
+
+def get_or_build_index(cases: tuple[Case, ...], mask: tuple[str, ...], weights: dict[str, float],
+                       profile: dict, mode: str, *, metric_version: str = "", erp_version: int = 1,
+                       cutoff: int = 0) -> HistoricalContextIndex:
+    """Return a cached HistoricalContextIndex when cases, mask, cutoff, and ERP weights match."""
+    combined = _normalized_mask_weights(tuple(mask), weights, profile, mode)
+    weights_digest = sha256(dumps(combined, sort_keys=True).encode()).hexdigest()[:16]
+    cases_key = tuple((c.episode, c.revision, c.seq, c.eligible) for c in cases)
+    cache_key = (cases_key, tuple(mask), weights_digest, mode, metric_version, cutoff)
+    with _INDEX_CACHE_LOCK:
+        cached = _INDEX_CACHE.get(cache_key)
+        if cached is not None:
+            _INDEX_CACHE.move_to_end(cache_key)
+            return cached
+    built = HistoricalContextIndex(
+        cases, mask, weights, profile, mode,
+        metric_version=metric_version, erp_version=erp_version, cutoff=cutoff,
+    )
+    with _INDEX_CACHE_LOCK:
+        _INDEX_CACHE[cache_key] = built
+        _INDEX_CACHE.move_to_end(cache_key)
+        while len(_INDEX_CACHE) > _MAX_INDEX_CACHE:
+            _INDEX_CACHE.popitem(last=False)
+    return built
+
+
 def r_incremental_update(mu: float, weight_mass: float, u_new: float, y_new: float, prior_strength: float) -> float:
     """Incrementally update a context-dependent relationship estimate when no neighbor is evicted (§7.11)."""
     denom = prior_strength + weight_mass + u_new
@@ -518,7 +550,7 @@ def a3_estimate(query: Context, cases: tuple[Case, ...], cutoff: int, partition:
         raise ValueError("invalid_prior")
     last = Estimate(prior, 0, 0, 0, (), "prior_only" if prior is not None else "no_prior")
     for mask in dict.fromkeys((full, core)):
-        active_index = index if (index is not None and index.is_valid_for(mask, weights, profile, mode, cutoff)) else HistoricalContextIndex(
+        active_index = index if (index is not None and index.is_valid_for(mask, weights, profile, mode, cutoff)) else get_or_build_index(
             candidates, mask, weights, profile, mode, metric_version=profile["scope"]["metric"], cutoff=cutoff,
         )
         neighbors = active_index.query(query, geometry["radius"], geometry["k"])
@@ -795,7 +827,7 @@ def a5_screen(anchor: Case, attribute: str, historical_audit: tuple[Case, ...],
     )
     active_index = index if (
         index is not None and index.is_valid_for(core, {}, profile, "reference", anchor.seq - 1)
-    ) else HistoricalContextIndex(
+    ) else get_or_build_index(
         eligible_cases, core, {}, profile, "reference", metric_version=profile["scope"]["metric"], cutoff=anchor.seq - 1,
     )
     # Pin the common neighborhood before inspecting candidate feature availability.

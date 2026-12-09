@@ -124,6 +124,7 @@ class FieldAdviceRequest(BaseModel):
     severity_percent: float | None = Field(default=None, ge=0, le=100)
     use_weather: bool = True
     use_soil: bool = True
+    share_district_learning: bool = True
     notes: str = Field(default="", max_length=1500)
 
 

@@ -70,6 +70,12 @@ class PatentCompletenessTest(unittest.TestCase):
         for a, b in zip(indexed_hits, linear_hits):
             self.assertAlmostEqual(a[0], b[0], places=11)
 
+        cached_same = ref.get_or_build_index(cases, mask, w1, self.profile, "adie", cutoff=25)
+        cached_again = ref.get_or_build_index(cases, mask, w1, self.profile, "adie", cutoff=25)
+        rebuilt_new_weights = ref.get_or_build_index(cases, mask, w2, self.profile, "adie", cutoff=25)
+        self.assertIs(cached_same, cached_again)
+        self.assertIsNot(cached_same, rebuilt_new_weights)
+
     def test_haversine_model_confidence_and_continuous_bounds_scaling(self):
         ctx = ref.EvidenceContext("f1", "z1", 1000, 5, 1000, latitude=11.60, longitude=76.08)
         ev = ref.Evidence(

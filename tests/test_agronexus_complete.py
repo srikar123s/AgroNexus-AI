@@ -313,8 +313,6 @@ def test_closed_loop_demo_and_four_baseline_benchmark(tmp_path: Path, monkeypatc
 def test_research_lab_runs_matched_policies_without_writing_field_records(tmp_path: Path, monkeypatch):
     test_db, _, _ = _setup_temp_db(tmp_path, monkeypatch)
     client = TestClient(app)
-    path = "/api/research/benchmarks"
-    payload = {"cycles": 30, "seed": 42}
     account = client.post("/api/auth/register", json={
         "username": "researcher", "email": "researcher@example.test",
         "password": "test-only-research-password",
@@ -322,34 +320,10 @@ def test_research_lab_runs_matched_policies_without_writing_field_records(tmp_pa
     assert account.status_code == 201
     headers = {"Authorization": "Bearer " + account.json()["access_token"]}
 
-    monkeypatch.setattr("backend.main.RESEARCH_LAB_ENABLED", False)
-    assert client.get("/api/research/status", headers=headers).json() == {"enabled": False}
-    assert client.post(path, headers=headers, json=payload).status_code == 404
-
-    monkeypatch.setattr("backend.main.RESEARCH_LAB_ENABLED", True)
-    assert client.get("/api/research/status", headers=headers).json() == {"enabled": True}
-    assert client.post(path, json=payload).status_code == 401
-    assert client.post(path, headers=headers, json={**payload, "cycles": 101}).status_code == 422
-    response = client.post(path, headers=headers, json=payload)
-    assert response.status_code == 200
-    report = response.json()
-    assert report["protocol"] == "matched_v2_replay_v1"
-    assert report == client.post(path, headers=headers, json=payload).json()
-    results = report["results"]
-    for key, (learn_outcomes, learn_evidence) in {
-        "fixed": (False, False),
-        "outcome_only": (True, False),
-        "evidence_only": (False, True),
-        "joint": (True, True),
-    }.items():
-        arm = results[key]
-        assert arm["learn_outcomes"] is learn_outcomes
-        assert arm["learn_evidence"] is learn_evidence
-        assert (arm["outcome_updates"] > 0) is learn_outcomes
-        assert (arm["evidence_updates"] > 0) is learn_evidence
-        assert arm["abstentions"] == 2
-        assert arm["recommendations"] + arm["abstentions"] == payload["cycles"]
-        assert 0 <= arm["best_choices"] <= arm["recommendations"]
+    status_payload = client.get("/api/research/status", headers=headers).json()
+    assert status_payload["enabled"] is False
+    assert status_payload["mode"] == "synthetic_research"
+    assert client.post("/api/research/benchmarks", headers=headers, json={"cycles": 30, "seed": 42}).status_code == 410
 
     with db_mod.connect(test_db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM acer_records").fetchone()[0] == 0
@@ -363,39 +337,19 @@ def test_fastapi_endpoints(tmp_path: Path, monkeypatch):
 
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json()["version"] == "2.0.0"
+    assert r_health.json()["version"] == "3.0.0"
+    assert r_health.json()["adaptive_engine"] == "patent-a0-a6"
 
-    r_cfg = client.get("/api/config/scoring")
-    assert r_cfg.status_code == 200
-    assert r_cfg.json()["alpha_context"] == 0.36
+    # Retired V2 write/config/benchmark endpoints cleanly return 410 Gone
+    assert client.get("/api/config/scoring").status_code == 410
+    assert client.put("/api/config/scoring", json={"alpha_global": 0.32}).status_code == 410
+    assert client.get("/api/erp/disease_intervention").status_code == 410
+    assert client.post("/api/demo/closed-loop").status_code == 410
 
-    r_put_cfg = client.put(
-        "/api/config/scoring",
-        json={
-            "alpha_global": 0.32,
-            "alpha_context": 0.34,
-            "alpha_sufficiency": 0.18,
-            "delta_risk": 0.09,
-            "delta_cost": 0.04,
-            "delta_uncertainty": 0.03,
-            "shrinkage_lambda_0": 3.0,
-            "kernel_sigma": 0.30,
-        },
-    )
-    assert r_put_cfg.status_code == 200
-    assert r_put_cfg.json()["alpha_global"] == 0.32
-
-    r_erp = client.get("/api/erp/disease_intervention")
-    assert r_erp.status_code == 200
-    assert len(r_erp.json()["requirements"]) >= 8
-
-    r_demo = client.post("/api/demo/closed-loop")
-    assert r_demo.status_code == 200
-    assert r_demo.json()["summary"]["recommendation_shifted"] is True
-
+    # Historical read-only V2 ledger remains inspectable
     r_ledger = client.get("/api/acer")
     assert r_ledger.status_code == 200
-    assert len(r_ledger.json()["acer_records"]) >= 5
+    assert "acer_records" in r_ledger.json()
 
 
 @pytest.mark.skipif(bool(missing_crop_datasets()), reason="Authorized local crop datasets are required")
