@@ -35,6 +35,7 @@ function Workspace({ account, onSignOut }) {
   const [fieldId, setFieldId] = useState(() => sessionStorage.getItem('agronexus-plan-field') || '')
   const [cropChoice, setCropChoice] = useState(null)
   const [healthCheck, setHealthCheck] = useState(null)
+  const [advisorDraft, setAdvisorDraft] = useState(null)
   const [cropSection, setCropSection] = useState('')
   const [screenings, setScreenings] = useState({})
   const content = useRef(null)
@@ -46,6 +47,7 @@ function Workspace({ account, onSignOut }) {
       const next = currentPage()
       setPage(next)
       if (next !== 'plant-health') setHealthCheck(null)
+      if (next !== 'advisor') setAdvisorDraft(null)
       if (next !== 'cultivation') setCropSection('')
       window.scrollTo(0, 0)
       content.current?.focus({ preventScroll: true })
@@ -104,8 +106,8 @@ function Workspace({ account, onSignOut }) {
     navigate('overview')
   }
 
-  function chooseCrop(crop) {
-    setCropChoice({ fieldId: field.field_id, crop })
+  function chooseCrop(crop, decisionBatchId = null) {
+    setCropChoice({ fieldId: field.field_id, crop, decisionBatchId })
     navigate('cultivation')
   }
 
@@ -186,6 +188,7 @@ function Workspace({ account, onSignOut }) {
                 <CultivationPlan key={field?.field_id} field={field}
                   preferredSection={cropSection}
                   selectedCrop={cropChoice?.fieldId === field?.field_id ? cropChoice?.crop : ''}
+                  selectedDecisionBatchId={cropChoice?.fieldId === field?.field_id ? cropChoice?.decisionBatchId : null}
                   onCultivationStarted={() => setCropChoice((choice) => choice?.fieldId === field?.field_id ? null : choice)}
                   onFarmSetup={() => navigate('fields')} onCropSelection={() => navigate('crops')}
                   onOpenAdvisor={() => navigate('advisor')}
@@ -196,6 +199,8 @@ function Workspace({ account, onSignOut }) {
               )}
               {page === 'advisor' && (
                 <FieldAdvisor key={field?.field_id} field={field}
+                  initialDraft={advisorDraft}
+                  onClearDraft={() => setAdvisorDraft(null)}
                   onAddField={() => navigate('fields')}
                   onCheckPhoto={() => navigate('plant-health')}
                   onOpenCrop={() => navigate('cultivation')}
@@ -209,6 +214,24 @@ function Workspace({ account, onSignOut }) {
               onBackToCrop={() => {
                 if (healthCheck?.fieldId) selectField(healthCheck.fieldId)
                 navigate('cultivation', 'care')
+              }}
+              onOpenAdvisor={(result) => {
+                const findings = (result.findings || []).map((f) => f.name).join(', ')
+                const topScore = Math.max(0, ...(result.findings || []).map((f) => Number(f.score) || 0))
+                const condition = result.status === 'possible_problem'
+                  ? (topScore >= 0.7 ? 'high' : 'moderate')
+                  : result.status === 'healthy_appearance' ? 'none' : ''
+                setAdvisorDraft({
+                  focus: 'crop_protection',
+                  crop: result.crop || '',
+                  condition,
+                  notes: findings ? `Photo check spotted: ${findings}` : '',
+                  summary: findings
+                    ? `${result.crop || 'Crop'} photo showed signs similar to: ${findings}.`
+                    : `${result.crop || 'Crop'} photo check (${result.status.replaceAll('_', ' ')}).`,
+                })
+                if (healthCheck?.fieldId) selectField(healthCheck.fieldId)
+                navigate('advisor')
               }} />
           )}
           {page === 'activity' && <CropActivity />}

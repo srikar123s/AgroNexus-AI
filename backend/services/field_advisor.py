@@ -547,6 +547,42 @@ def _historical_cases(
     return tuple(cases)
 
 
+def _score_soil_test(soil_row) -> tuple[float | None, str]:
+    """Compute a 0-100 soil readiness score and plain-English summary from saved lab values."""
+    scores: list[float] = []
+    parts: list[str] = []
+    ph = soil_row["ph"]
+    if ph is not None:
+        ph_val = float(ph)
+        parts.append(f"pH {ph_val:.1f}")
+        if 6.0 <= ph_val <= 7.5:
+            scores.append(90.0)
+        elif 5.5 <= ph_val <= 8.2:
+            scores.append(68.0)
+        else:
+            scores.append(42.0)
+    nitrogen = soil_row["nitrogen"]
+    if nitrogen is not None:
+        n_val = float(nitrogen)
+        parts.append(f"N {n_val:.0f}")
+        scores.append(88.0 if n_val >= 400 else 72.0 if n_val >= 250 else 45.0)
+    phosphorus = soil_row["phosphorus"]
+    if phosphorus is not None:
+        p_val = float(phosphorus)
+        parts.append(f"P {p_val:.0f}")
+        scores.append(88.0 if p_val >= 22 else 72.0 if p_val >= 11 else 45.0)
+    potassium = soil_row["potassium"]
+    if potassium is not None:
+        k_val = float(potassium)
+        parts.append(f"K {k_val:.0f}")
+        scores.append(88.0 if k_val >= 240 else 72.0 if k_val >= 110 else 45.0)
+    if not scores:
+        return None, "No numeric soil test readings recorded"
+    score = round(sum(scores) / len(scores), 1)
+    summary = " · ".join(parts) if parts else "Saved soil record"
+    return score, summary
+
+
 def _friendly_advice_card(payload: dict) -> dict:
     return {
         "id": payload["id"],
@@ -615,15 +651,23 @@ def get_overview(db: sqlite3.Connection, owner: str, field_id: str, focus: str =
             }
         advisories.append(_friendly_advice_card(p))
 
+    latest_soil = db.execute(
+        """SELECT soil_test_id, farm_id, ph, nitrogen, phosphorus, potassium, source, created_at
+           FROM soil_tests WHERE farm_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+        (field["farm_id"],),
+    ).fetchone()
+
     return {
         "field": {
             "field_id": field["field_id"],
             "name": field["field_name"],
+            "farm_id": field["farm_id"],
             "farm_name": field["farm_name"],
             "location": ", ".join(x for x in (field["district_name"], field["state_name"]) if x),
         },
         "active_crop": active_crop,
         "latest_photo": latest_photo,
+        "latest_soil_test": dict(latest_soil) if latest_soil is not None else None,
         "focus": focus,
         "focus_options": [{"id": k, "label": v} for k, v in FOCUS_LABELS.items()],
         "check_priorities": _friendly_priorities(erp, profile),
@@ -777,41 +821,48 @@ def create_advice(
                 weather_cached = w_res.get("provider_status") == "cached"
                 weather_bytes = len(json.dumps(w_res).encode())
 
+    recorded_offer_costs: dict[str, float] = {}
     if use_weather and weather_data:
-        rain_val = float(weather_data.get("rain_probability") or 0.0)
-        hum_val = float(weather_data.get("humidity") or 65.0)
+        rain_raw = weather_data.get("rain_probability")
+        hum_raw = weather_data.get("humidity")
         obs_ts = _epoch_seconds(weather_data.get("observed_at"), now_ts)
         w_lat = weather_data.get("grid_latitude")
         w_lon = weather_data.get("grid_longitude")
         dist_km = engine.haversine_km(lat, lon, w_lat, w_lon)
-        if dist_km is None:
-            dist_km = 2.5
 
-        rain_ev = engine.Evidence(
-            id=f"rain-{uuid4().hex[:8]}", attribute="rain", value=max(0.0, min(100.0, rain_val)),
-            unit="percent", source="live_weather", source_version="open-meteo-v1", tier="checked",
-            scope=zone_id, observed_at=min(obs_ts, now_ts), available_at=now_ts, available_seq=watermark,
-            distance_km=dist_km, forecast_from=min(obs_ts, now_ts), forecast_until=now_ts + 6 * 3600,
-            payload_bytes=weather_bytes,
-        )
-        hum_ev = engine.Evidence(
-            id=f"hum-{uuid4().hex[:8]}", attribute="humidity", value=max(0.0, min(100.0, hum_val)),
-            unit="percent", source="live_weather", source_version="open-meteo-v1", tier="checked",
-            scope=zone_id, observed_at=min(obs_ts, now_ts), available_at=now_ts, available_seq=watermark,
-            distance_km=dist_km, payload_bytes=weather_bytes,
-        )
         weather_ev = []
         weather_gains = []
-        if "rain" in erp.included:
-            weather_ev.append(rain_ev)
-            weather_gains.append(("rain", 0.85))
-        elif "rain" in audit_sample:
-            audit_evidence.append(rain_ev)
-        if "humidity" in erp.included:
-            weather_ev.append(hum_ev)
-            weather_gains.append(("humidity", 0.85))
-        elif "humidity" in audit_sample:
-            audit_evidence.append(hum_ev)
+        if rain_raw is not None and math.isfinite(float(rain_raw)):
+            rain_ev = engine.Evidence(
+                id=f"rain-{uuid4().hex[:8]}", attribute="rain", value=max(0.0, min(100.0, float(rain_raw))),
+                unit="percent", source="live_weather", source_version="open-meteo-v1", tier="checked",
+                scope=zone_id, observed_at=min(obs_ts, now_ts), available_at=now_ts, available_seq=watermark,
+                distance_km=dist_km, forecast_from=min(obs_ts, now_ts), forecast_until=now_ts + 6 * 3600,
+                payload_bytes=weather_bytes,
+            )
+            if "rain" in erp.included:
+                weather_ev.append(rain_ev)
+                weather_gains.append(("rain", 0.85))
+                recorded_offer_costs["rain"] = 0.05
+            elif "rain" in audit_sample:
+                audit_evidence.append(rain_ev)
+                recorded_offer_costs["rain"] = 0.05
+
+        if hum_raw is not None and math.isfinite(float(hum_raw)):
+            hum_ev = engine.Evidence(
+                id=f"hum-{uuid4().hex[:8]}", attribute="humidity", value=max(0.0, min(100.0, float(hum_raw))),
+                unit="percent", source="live_weather", source_version="open-meteo-v1", tier="checked",
+                scope=zone_id, observed_at=min(obs_ts, now_ts), available_at=now_ts, available_seq=watermark,
+                distance_km=dist_km, payload_bytes=weather_bytes,
+            )
+            if "humidity" in erp.included:
+                weather_ev.append(hum_ev)
+                weather_gains.append(("humidity", 0.85))
+                recorded_offer_costs["humidity"] = 0.05
+            elif "humidity" in audit_sample:
+                audit_evidence.append(hum_ev)
+                recorded_offer_costs["humidity"] = 0.05
+
         if weather_ev:
             deliveries.append(engine.RecordedDelivery(
                 engine.Offer(
@@ -823,36 +874,45 @@ def create_advice(
     elif not use_weather:
         checks_used.append({"name": "Rain forecast", "status": "Not requested", "detail": "Skipped by your choice", "skipped": True})
 
+    soil_test_summary = None
     soil_needed = use_soil and (("soil_moisture" in erp.included) or "soil_moisture" in audit_sample)
     if soil_needed:
+        fert_score: float | None = None
+        soil_source_ver = "regional-baseline"
+        soil_ts = now_ts
+        soil_bytes = 0
         soil_test = db.execute(
-            "SELECT * FROM soil_tests WHERE farm_id = ? ORDER BY created_at DESC LIMIT 1",
+            "SELECT * FROM soil_tests WHERE farm_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (field["farm_id"],),
         ).fetchone()
         if soil_test is not None:
-            fert_score = 65.0
-            soil_source_ver = "farm-soil-test-v1"
+            fert_score, soil_test_summary = _score_soil_test(soil_test)
+            soil_source_ver = "farm-soil-test-v2"
             soil_ts = _epoch_seconds(soil_test["created_at"], now_ts)
             soil_bytes = 256
         else:
             soil_info = lookup_soil_and_weather_evidence(field["state_name"], field["district_name"], field["village_name"])
-            fert_score = round(float(soil_info.get("soil_fertility", 0.60)) * 100.0, 1)
-            soil_source_ver = str(soil_info.get("source_level", "regional-baseline"))
-            soil_ts = now_ts
-            soil_bytes = len(json.dumps(soil_info).encode())
-        soil_ev = engine.Evidence(
-            id=f"soil-{uuid4().hex[:8]}", attribute="soil_moisture", value=max(0.0, min(100.0, fert_score)),
-            unit="percent", source="soil_evidence", source_version=soil_source_ver, tier="checked",
-            scope=field_id, observed_at=min(soil_ts, now_ts), available_at=now_ts, available_seq=watermark,
-            payload_bytes=soil_bytes,
-        )
-        if "soil_moisture" in erp.included:
-            deliveries.append(engine.RecordedDelivery(
-                engine.Offer("local_soil_records", (("soil_moisture", 0.80),), 0.04, 1, bytes_estimate=soil_bytes),
-                (soil_ev,),
-            ))
-        elif "soil_moisture" in audit_sample:
-            audit_evidence.append(soil_ev)
+            raw_fert = soil_info.get("soil_fertility") if isinstance(soil_info, dict) else None
+            if raw_fert is not None and math.isfinite(float(raw_fert)):
+                fert_score = round(float(raw_fert) * 100.0, 1)
+                soil_source_ver = str(soil_info.get("source_level", "regional-baseline"))
+                soil_bytes = len(json.dumps(soil_info).encode())
+        if fert_score is not None:
+            soil_ev = engine.Evidence(
+                id=f"soil-{uuid4().hex[:8]}", attribute="soil_moisture", value=max(0.0, min(100.0, fert_score)),
+                unit="percent", source="soil_evidence", source_version=soil_source_ver, tier="checked",
+                scope=field_id, observed_at=min(soil_ts, now_ts), available_at=now_ts, available_seq=watermark,
+                payload_bytes=soil_bytes,
+            )
+            if "soil_moisture" in erp.included:
+                deliveries.append(engine.RecordedDelivery(
+                    engine.Offer("local_soil_records", (("soil_moisture", 0.80),), 0.04, 1, bytes_estimate=soil_bytes),
+                    (soil_ev,),
+                ))
+                recorded_offer_costs["soil_moisture"] = 0.04
+            elif "soil_moisture" in audit_sample:
+                audit_evidence.append(soil_ev)
+                recorded_offer_costs["soil_moisture"] = 0.04
 
     district_key = _district_key(field)
     cohort = _cohort_id(owner, district_key, share_district_learning)
@@ -863,7 +923,8 @@ def create_advice(
     priors = {}
     for action in profile["actions"]:
         pt = (profile["profile_id"], cohort, crop_name.lower(), action["id"], action["version"], profile["scope"]["metric"])
-        priors[pt] = engine.a3_prior(history, watermark, pt, profile) or action.get("prior_score", 62.0)
+        emp_prior = engine.a3_prior(history, watermark, pt, profile)
+        priors[pt] = emp_prior if emp_prior is not None else float(action.get("prior_score", profile["geometry"]["illustrative_prior"]))
 
     trace, context, chosen, estimates, rejected = engine.a0_to_a3(
         tuple(initial_evidence), tuple(deliveries), scope_ctx, cohort, history, watermark, priors, erp, 0.0, profile,
@@ -886,9 +947,14 @@ def create_advice(
         elif opt_key in facts and facts[opt_key].value is not None:
             val = facts[opt_key].value
             pct = f"{round(float(val) * 100)}%" if isinstance(val, (int, float)) else str(val)
+            detail = (
+                f"Farm soil test: {soil_test_summary} ({pct})"
+                if opt_key == "soil_moisture" and soil_test_summary
+                else f"Current reading: {pct}"
+            )
             checks_used.append({
                 "name": label, "status": "Checked",
-                "detail": f"Current reading: {pct}",
+                "detail": detail,
                 "skipped": False,
             })
         else:
@@ -934,23 +1000,25 @@ def create_advice(
             if other["id"] != chosen and other["id"] not in rejected:
                 safer_alternatives.append({"id": other["id"], "title": other["title"], "summary": other["summary"]})
 
-    # Agricultural knowledge retrieval (Claim 18)
+    # Agricultural knowledge retrieval (Claim 18) — pass only valid observed attributes (no synthetic defaults)
     rag_decision_type = {
         "crop_protection": "disease_intervention",
         "irrigation_timing": "irrigation_planning",
         "nutrient_care": "fertilizer_recommendation",
     }[focus]
-    rag_res = retrieve_dct_rag_evidence(
-        rag_decision_type,
-        {
-            "crop": crop_name,
-            "crop_stage": mapped_stage or "flowering",
-            "disease_severity": condition or "moderate",
-            "rain_probability": float(facts["rain"].value) * 100.0 if (facts.get("rain") and facts["rain"].value is not None) else 25.0,
-            "air_humidity": float(facts["humidity"].value) * 100.0 if (facts.get("humidity") and facts["humidity"].value is not None) else 65.0,
-        },
-        top_k=2,
-    )
+    rag_ctx: dict[str, object] = {"crop": crop_name}
+    if mapped_stage:
+        rag_ctx["crop_stage"] = mapped_stage
+    if condition:
+        rag_ctx["disease_severity"] = condition
+    elif facts.get("severity") and facts["severity"].value is not None:
+        sev_num = float(facts["severity"].value)
+        rag_ctx["disease_severity"] = "high" if sev_num >= 0.65 else "moderate" if sev_num >= 0.30 else "low"
+    if facts.get("rain") and facts["rain"].value is not None:
+        rag_ctx["rain_probability"] = float(facts["rain"].value) * 100.0
+    if facts.get("humidity") and facts["humidity"].value is not None:
+        rag_ctx["air_humidity"] = float(facts["humidity"].value) * 100.0
+    rag_res = retrieve_dct_rag_evidence(rag_decision_type, rag_ctx, top_k=2)
     local_guidance = [
         {"title": s["title"], "source": s["source"], "guidance": s["guidance"]}
         for s in rag_res.get("documents", [])
@@ -1000,6 +1068,10 @@ def create_advice(
         "local_guidance": local_guidance,
         "decision": decision_record,
         "audit_context": audit_context,
+        "audit_sampled_attributes": sorted(audit_sample),
+        "audit_evidence_count": len(audit_evidence),
+        "recorded_evidence_cost": float(trace.total_cost),
+        "recorded_offer_costs": recorded_offer_costs,
         "resource_accounting": dict(trace.provider_stats),
         "notes": notes.strip(),
     }
@@ -1179,11 +1251,16 @@ def submit_feedback(
     full_ctx = dict(dec["context"])
     full_ctx.update(advice.get("audit_context") or {})
     record_id = f"{work['execution_id']}:r{revision}"
-    learning = {"saved_to_history": eligible, "priority_updated": False}
+    learning: dict[str, object] = {
+        "saved_to_history": eligible,
+        "priority_updated": False,
+        "outcome_kind": "qualitative_farmer_helpfulness",
+        "is_physical_measurement": False,
+    }
 
     next_seq = int(db.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM field_advisor_events").fetchone()[0])
 
-    # Second adaptive branch: independent confirmation & deterioration monitoring.
+    # Second adaptive branch: Stable Reference CNDA -> Disjoint Discovery/Confirmation/Promotion -> a6_promote
     district_key = advice.get("district_key", "")
     share_district = bool(advice.get("share_district_learning", True))
     cohort = _cohort_id(owner, district_key, share_district)
@@ -1243,7 +1320,7 @@ def submit_feedback(
                         db, owner, advice["focus"], erp.version, restored,
                         f"Automatically restored snapshot #{target_snap['version']} after recent results showed no gain",
                     )
-                    learning = {"saved_to_history": True, "priority_updated": False, "auto_restored": True}
+                    learning = {**learning, "priority_updated": False, "auto_restored": True}
 
         if not learning.get("auto_restored"):
             proposal_key = f"{advice['focus']}:v{erp.version}"
@@ -1251,67 +1328,305 @@ def submit_feedback(
                 "SELECT payload_json FROM field_advisor_events WHERE owner_id = ? AND kind = 'priority_proposal' AND id = ?",
                 (owner, proposal_key),
             ).fetchone()
+            min_groups = int(profile["cnda"]["min_groups"])
             if prop_row is None:
                 results, receiver, donor, _ = engine.a5_screen_all(anchor, all_cases, erp, profile)
                 if receiver and donor and results[receiver].supported:
-                    prop_payload = {
-                        "focus": advice["focus"],
-                        "parent_version": erp.version,
-                        "anchor_seq": next_seq,
-                        "receiver": receiver,
-                        "donor": donor,
-                        "rho": results[receiver].rho,
-                    }
-                    db.execute(
-                        "INSERT INTO field_advisor_events (owner_id, kind, id, payload_json) VALUES (?, 'priority_proposal', ?, ?)",
-                        (owner, proposal_key, json.dumps(prop_payload, sort_keys=True)),
-                    )
-                    learning = {
-                        "saved_to_history": True,
-                        "priority_updated": False,
-                        "pending_confirmation": True,
-                        "candidate_check": receiver,
-                    }
-            else:
-                prop = json.loads(prop_row["payload_json"])
-                receiver, donor = prop["receiver"], prop["donor"]
-                candidate = engine.a6_transfer(erp, receiver, donor, profile)
-                # Gather independent confirmation observations recorded strictly after discovery anchor
-                confirm_cases = [c for c in (*all_cases, anchor) if c.seq > prop["anchor_seq"] and c.eligible and c.partition == pt]
-                if len({c.group for c in confirm_cases}) >= 2 and candidate != erp:
-                    gains = []
-                    for c_case in confirm_cases:
-                        train_hist = tuple(h for h in all_cases if h.seq < c_case.seq)
-                        p_est = engine.a3_estimate(c_case.context, train_hist, c_case.seq - 1, pt, dict(erp.weights), profile["geometry"]["illustrative_prior"], profile)
-                        c_est = engine.a3_estimate(c_case.context, train_hist, c_case.seq - 1, pt, dict(candidate.weights), profile["geometry"]["illustrative_prior"], profile)
-                        if p_est.mean is not None and c_est.mean is not None:
-                            gains.append(engine.information_gain(c_case.y, p_est.mean, c_est.mean, 0.05, 0.05, profile))
-                    if gains and (sum(gains) / len(gains)) > 0.0:
-                        next_info = _activate_profile_version(
-                            db, owner, advice["focus"], erp.version, candidate,
-                            f"Increased {ATTRIBUTE_LABELS[receiver].lower()} priority after independent follow-up confirmation",
+                    assoc = results[receiver]
+                    disc_groups = frozenset(assoc.groups)
+                    disc_cases = [
+                        c for c in engine.visible_cases(all_cases, anchor.seq - 1)
+                        if c.partition == pt and c.group in disc_groups and c.episode != anchor.episode
+                    ]
+                    if disc_cases and len(disc_groups) >= min_groups:
+                        prop_payload = {
+                            "focus": advice["focus"],
+                            "parent_version": erp.version,
+                            "anchor_seq": next_seq,
+                            "anchor_group": anchor.group,
+                            "receiver": receiver,
+                            "donor": donor,
+                            "discovery_starts": min(int(c.seq) for c in disc_cases),
+                            "discovery_ends": max(int(c.seq) for c in disc_cases),
+                            "discovery_groups": sorted(disc_groups),
+                            "association": {
+                                "rho": assoc.rho,
+                                "groups": sorted(assoc.groups),
+                                "coverage": assoc.coverage,
+                                "supported": assoc.supported,
+                            },
+                        }
+                        db.execute(
+                            "INSERT INTO field_advisor_events (owner_id, kind, id, payload_json) VALUES (?, 'priority_proposal', ?, ?)",
+                            (owner, proposal_key, json.dumps(prop_payload, sort_keys=True)),
                         )
                         learning = {
-                            "saved_to_history": True,
-                            "priority_updated": True,
-                            "increased_check": receiver,
-                            "decreased_check": donor,
-                            "new_version": next_info["version"],
-                        }
-                    else:
-                        learning = {
-                            "saved_to_history": True,
+                            **learning,
                             "priority_updated": False,
                             "pending_confirmation": True,
                             "candidate_check": receiver,
                         }
-                else:
+            else:
+                prop = json.loads(prop_row["payload_json"])
+                receiver, donor = prop["receiver"], prop["donor"]
+                disc_groups = frozenset(prop.get("discovery_groups", ()))
+                anchor_group = str(prop.get("anchor_group", ""))
+                candidate = engine.a6_transfer(erp, receiver, donor, profile)
+                if prop.get("parent_version") != erp.version or candidate == erp:
                     learning = {
-                        "saved_to_history": True,
+                        **learning,
                         "priority_updated": False,
-                        "pending_confirmation": True,
-                        "candidate_check": receiver,
+                        "pending_confirmation": False,
+                        "confirmation_status": "stale_parent_or_no_transfer",
                     }
+                else:
+                    # Partition post-anchor eligible cases into chronologically disjoint confirmation & promotion blocks.
+                    post_cases = sorted(
+                        (
+                            c for c in (*all_cases, anchor)
+                            if c.seq > int(prop["anchor_seq"])
+                            and c.eligible
+                            and c.partition == pt
+                            and c.group != anchor_group
+                            and c.group not in disc_groups
+                        ),
+                        key=lambda c: c.seq,
+                    )
+                    conf_groups: list[str] = []
+                    for c in post_cases:
+                        if c.group not in conf_groups:
+                            conf_groups.append(c.group)
+                        if len(conf_groups) >= min_groups:
+                            break
+                    conf_group_set = frozenset(conf_groups)
+                    conf_cases = [c for c in post_cases if c.group in conf_group_set] if len(conf_groups) >= min_groups else []
+                    conf_ends = max((c.seq for c in conf_cases), default=-1)
+                    prom_groups: list[str] = []
+                    if len(conf_groups) >= min_groups and conf_cases:
+                        for c in post_cases:
+                            if c.seq > conf_ends and c.group not in conf_group_set and c.group not in prom_groups:
+                                prom_groups.append(c.group)
+                    prom_group_set = frozenset(prom_groups)
+                    prom_cases = [c for c in post_cases if c.seq > conf_ends and c.group in prom_group_set] if len(prom_groups) >= min_groups else []
+
+                    if len(conf_groups) < min_groups or len(prom_groups) < min_groups or not conf_cases or not prom_cases:
+                        learning = {
+                            **learning,
+                            "priority_updated": False,
+                            "pending_confirmation": True,
+                            "candidate_check": receiver,
+                        }
+                    else:
+                        discovery = engine.Block(int(prop["discovery_starts"]), int(prop["discovery_ends"]), disc_groups)
+                        confirmation = engine.Block(min(c.seq for c in conf_cases), conf_ends, conf_group_set)
+                        promotion_blk = engine.Block(min(c.seq for c in prom_cases), max(c.seq for c in prom_cases), prom_group_set)
+
+                        # Owner-scoped execution -> advice metadata & recorded offer cost lineage (no cross-owner lookup or 0.0 fallback)
+                        ep_meta: dict[str, dict] = {}
+                        out_rows = db.execute(
+                            "SELECT payload_json FROM field_advisor_events WHERE owner_id = ? AND kind = 'outcome_record'",
+                            (owner,),
+                        ).fetchall()
+                        ep_to_adv = {
+                            json.loads(r["payload_json"]).get("execution_id"): json.loads(r["payload_json"]).get("advice_id")
+                            for r in out_rows
+                        }
+                        ep_to_adv[work["execution_id"]] = advice_id
+                        adv_rows = db.execute(
+                            "SELECT id, payload_json FROM field_advisor_events WHERE owner_id = ? AND kind = 'advice'",
+                            (owner,),
+                        ).fetchall()
+                        adv_map = {r["id"]: json.loads(r["payload_json"]) for r in adv_rows}
+                        for ep_id, adv_key in ep_to_adv.items():
+                            if ep_id and adv_key and adv_key in adv_map:
+                                ep_meta[ep_id] = adv_map[adv_key]
+
+                        def _evidence_cost(meta: dict, erp_obj: engine.ERP) -> float | None:
+                            if not meta:
+                                return None
+                            costs = meta.get("recorded_offer_costs")
+                            if not costs:
+                                if "recorded_evidence_cost" in meta and meta["recorded_evidence_cost"] is not None:
+                                    return float(meta["recorded_evidence_cost"])
+                                return None
+                            total = 0.0
+                            if any(k in erp_obj.included for k in ("rain", "humidity")):
+                                avail_w = [float(costs[k]) for k in ("rain", "humidity") if k in erp_obj.included and k in costs and costs[k] is not None]
+                                if not avail_w:
+                                    return None
+                                total += max(avail_w)
+                            if "soil_moisture" in erp_obj.included:
+                                if "soil_moisture" not in costs or costs["soil_moisture"] is None:
+                                    return None
+                                total += float(costs["soil_moisture"])
+                            return total
+
+                        full_history = (*all_cases, anchor)
+                        conf_group_vals: dict[str, list[float]] = {g: [] for g in conf_group_set}
+                        cost_lineage_missing = False
+                        for c_case in conf_cases:
+                            train_hist = tuple(h for h in full_history if h.seq < c_case.seq)
+                            prior_c = engine.a3_prior(train_hist, c_case.seq - 1, pt, profile)
+                            if prior_c is None:
+                                prior_c = float(profile["geometry"]["illustrative_prior"])
+                            p_est = engine.a3_estimate(c_case.context, train_hist, c_case.seq - 1, pt, dict(erp.weights), prior_c, profile)
+                            c_est = engine.a3_estimate(c_case.context, train_hist, c_case.seq - 1, pt, dict(candidate.weights), prior_c, profile)
+                            if p_est.mean is not None and c_est.mean is not None:
+                                meta = ep_meta.get(c_case.episode, {})
+                                p_cost = _evidence_cost(meta, erp)
+                                c_cost = _evidence_cost(meta, candidate)
+                                if p_cost is None or c_cost is None:
+                                    cost_lineage_missing = True
+                                    break
+                                conf_group_vals[c_case.group].append(
+                                    engine.information_gain(c_case.y, p_est.mean, c_est.mean, p_cost, c_cost, profile)
+                                )
+                        confirmation_gain = {
+                            g: sum(vals) / len(vals)
+                            for g, vals in conf_group_vals.items() if vals
+                        }
+
+                        util_group_vals: dict[str, list[float]] = {g: [] for g in prom_group_set}
+                        out_group_vals: dict[str, list[float]] = {g: [] for g in prom_group_set}
+                        cov_deltas: list[float] = []
+                        cost_deltas: list[float] = []
+                        floss_deltas: list[float] = []
+                        violations_count = 0
+                        counterfactual_missing = False
+                        act_meta = next(a for a in profile["actions"] if a["id"] == work["action_id"])
+                        if not cost_lineage_missing:
+                            for p_case in prom_cases:
+                                train_hist = tuple(h for h in full_history if h.seq < p_case.seq)
+                                prior_p = engine.a3_prior(train_hist, p_case.seq - 1, pt, profile)
+                                if prior_p is None:
+                                    prior_p = float(profile["geometry"]["illustrative_prior"])
+                                p_est = engine.a3_estimate(p_case.context, train_hist, p_case.seq - 1, pt, dict(erp.weights), prior_p, profile)
+                                c_est = engine.a3_estimate(p_case.context, train_hist, p_case.seq - 1, pt, dict(candidate.weights), prior_p, profile)
+                                meta = ep_meta.get(p_case.episode, {})
+                                p_cost = _evidence_cost(meta, erp)
+                                c_cost = _evidence_cost(meta, candidate)
+                                if p_cost is None or c_cost is None:
+                                    cost_lineage_missing = True
+                                    break
+
+                                # Explicit hard-constraint violation check against candidate policy requirements
+                                executed_act_id = str(p_case.partition[3])
+                                p_ctx_map = dict(p_case.context)
+                                p_act_spec = next((a for a in profile["actions"] if a["id"] == executed_act_id), act_meta)
+                                if str(p_ctx_map.get("stage", "")) not in p_act_spec.get("stages", ()):
+                                    violations_count += 1
+                                if any(req not in candidate.included or p_ctx_map.get(req) is None for req in p_act_spec.get("requires", ())):
+                                    violations_count += 1
+                                for mk, limit in p_act_spec.items():
+                                    if mk.startswith("max_"):
+                                        attr_k = mk.removeprefix("max_")
+                                        if attr_k in p_ctx_map and float(p_ctx_map[attr_k]) > float(limit):
+                                            violations_count += 1
+
+                                # Paired counterfactual guard: abort if candidate weights change action without observed counterfactual
+                                cand_action_id = executed_act_id
+                                if p_est.mean is not None and c_est.mean is not None:
+                                    best_cand = (-1e9, executed_act_id)
+                                    for a_spec in profile["actions"]:
+                                        a_pt = (pt[0], pt[1], pt[2], a_spec["id"], int(a_spec.get("version", 1)), pt[5])
+                                        a_pr = engine.a3_prior(train_hist, p_case.seq - 1, a_pt, profile) or float(profile["geometry"]["illustrative_prior"])
+                                        a_ce = engine.a3_estimate(p_case.context, train_hist, p_case.seq - 1, a_pt, dict(candidate.weights), a_pr, profile)
+                                        sc = engine.a3_candidate_score(a_spec, a_ce, profile)
+                                        if sc is not None and sc["score"] >= float(profile["decision"]["reserve"]) and sc["score"] > best_cand[0]:
+                                            best_cand = (sc["score"], a_spec["id"])
+                                    cand_action_id = best_cand[1]
+
+                                if cand_action_id != executed_act_id:
+                                    cf_map = meta.get("counterfactual_y_by_action") or {}
+                                    if cand_action_id in cf_map:
+                                        y_cand_obs = float(cf_map[cand_action_id])
+                                        y_parent_obs = float(p_case.y)
+                                    else:
+                                        counterfactual_missing = True
+                                        break
+                                else:
+                                    y_cand_obs = float(p_case.y)
+                                    y_parent_obs = float(p_case.y)
+
+                                a_cost = float((meta.get("decision") or {}).get("action_cost", act_meta["action_cost"]))
+                                a_risk = float((meta.get("decision") or {}).get("action_risk", act_meta["risk"]))
+                                p_util = engine.policy_utility(y_parent_obs, a_cost, p_cost, a_risk, profile)
+                                c_util = engine.policy_utility(y_cand_obs, a_cost, c_cost, a_risk, profile)
+                                util_group_vals[p_case.group].append(c_util - p_util)
+                                out_group_vals[p_case.group].append((y_cand_obs - y_parent_obs) / 100.0)
+                                p_avail = p_est.mean is not None
+                                c_avail = c_est.mean is not None
+                                cov_deltas.append(float(int(c_avail) - int(p_avail)))
+                                cost_deltas.append(c_cost - p_cost)
+                                if p_avail and c_avail:
+                                    floss_deltas.append((abs(p_case.y - float(c_est.mean)) - abs(p_case.y - float(p_est.mean))) / 100.0)
+
+                        utility_gain = {g: sum(vals) / len(vals) for g, vals in util_group_vals.items() if vals}
+                        outcome_gain = {g: sum(vals) / len(vals) for g, vals in out_group_vals.items() if vals}
+                        if cost_lineage_missing:
+                            learning = {
+                                **learning,
+                                "priority_updated": False,
+                                "pending_confirmation": True,
+                                "confirmation_status": "missing_evidence_cost_lineage",
+                                "candidate_check": receiver,
+                            }
+                        elif counterfactual_missing:
+                            learning = {
+                                **learning,
+                                "priority_updated": False,
+                                "pending_confirmation": True,
+                                "confirmation_status": "paired_counterfactual_unavailable",
+                                "candidate_check": receiver,
+                            }
+                        elif (
+                            set(confirmation_gain) != conf_group_set
+                            or set(utility_gain) != prom_group_set
+                            or set(outcome_gain) != prom_group_set
+                            or not floss_deltas
+                        ):
+                            learning = {
+                                **learning,
+                                "priority_updated": False,
+                                "pending_confirmation": True,
+                                "candidate_check": receiver,
+                            }
+                        else:
+                            assoc_data = prop["association"]
+                            assoc_obj = engine.Association(
+                                rho=assoc_data["rho"],
+                                groups=tuple(assoc_data["groups"]),
+                                coverage=assoc_data["coverage"],
+                                supported=bool(assoc_data["supported"]),
+                            )
+                            proposed, prom_status = engine.a6_promote(
+                                erp, erp.version, receiver, donor, candidate, assoc_obj,
+                                discovery, confirmation, promotion_blk,
+                                confirmation_gain, utility_gain, outcome_gain, violations_count, profile,
+                                coverage_delta=sum(cov_deltas) / len(cov_deltas),
+                                cost_delta=sum(cost_deltas) / len(cost_deltas),
+                                forecast_loss_delta=sum(floss_deltas) / len(floss_deltas),
+                            )
+                            if prom_status == "promoted_offline" and proposed != erp:
+                                next_info = _activate_profile_version(
+                                    db, owner, advice["focus"], erp.version, proposed,
+                                    f"Increased {ATTRIBUTE_LABELS[receiver].lower()} priority after independent follow-up confirmation",
+                                )
+                                learning = {
+                                    **learning,
+                                    "priority_updated": True,
+                                    "increased_check": receiver,
+                                    "decreased_check": donor,
+                                    "new_version": next_info["version"],
+                                }
+                            else:
+                                learning = {
+                                    **learning,
+                                    "priority_updated": False,
+                                    "pending_confirmation": False,
+                                    "candidate_check": receiver,
+                                    "confirmation_outcome": prom_status,
+                                }
 
     summary_text = _plain_learning_summary(learning)
     outcome_payload = {
@@ -1330,6 +1645,8 @@ def submit_feedback(
         "context": sorted(full_ctx.items()),
         "y": y_obs,
         "helpfulness": helpfulness,
+        "outcome_kind": "qualitative_farmer_helpfulness",
+        "is_physical_measurement": False,
         "note": note.strip(),
         "quality": outcome_obj.quality,
         "deviation_live": dev_live,
@@ -1345,6 +1662,8 @@ def submit_feedback(
     response = {
         "advice_id": advice_id,
         "helpfulness": helpfulness,
+        "outcome_kind": "qualitative_farmer_helpfulness",
+        "is_physical_measurement": False,
         "revision": revision,
         "learning_summary": summary_text,
         "learning": learning,

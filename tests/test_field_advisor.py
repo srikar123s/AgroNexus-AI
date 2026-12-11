@@ -165,3 +165,131 @@ def test_field_advisor_end_to_end_and_jargon_free(client: TestClient, monkeypatc
     # Meera's private check has zero personal history yet, whereas Ravi's history is invisible to her private overview
     meera_ov = client.get(f"/api/field-advisor/overview?field_id={neighbor_field}", headers=neighbor_headers).json()
     assert all(a["id"] != body["id"] for a in meera_ov["advisories"])
+
+
+def test_soil_test_crud_and_real_score_in_field_advisor(client: TestClient, monkeypatch):
+    monkeypatch.setattr("backend.services.field_advisor.get_weather", lambda lat, lon: {
+        "provider_status": "live",
+        "rain_probability": 10.0,
+        "humidity": 65.0,
+        "observed_at": datetime.now(ZoneInfo("UTC")).isoformat(),
+        "grid_latitude": lat,
+        "grid_longitude": lon,
+    })
+    headers, field_id = _create_farmer_with_field(client, "anita")
+    farm_id = "farm-anita"
+
+    empty = client.get(f"/api/soil-tests?farm_id={farm_id}", headers=headers)
+    assert empty.status_code == 200
+    assert empty.json() == []
+
+    saved = client.post("/api/soil-tests", json={
+        "farm_id": farm_id,
+        "ph": 6.8,
+        "nitrogen": 420,
+        "phosphorus": 26,
+        "potassium": 260,
+        "source": "Soil Health Card",
+    }, headers=headers)
+    assert saved.status_code == 201, saved.text
+
+    listed = client.get(f"/api/soil-tests?farm_id={farm_id}", headers=headers)
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+    assert listed.json()[0]["ph"] == 6.8
+
+    ov = client.get(f"/api/field-advisor/overview?field_id={field_id}", headers=headers)
+    assert ov.status_code == 200
+    assert ov.json()["latest_soil_test"]["nitrogen"] == 420
+
+    adv = client.post("/api/field-advisor/advise", json={
+        "field_id": field_id,
+        "focus": "crop_protection",
+        "crop": "Tomato",
+        "stage": "flowering",
+        "condition": "moderate",
+        "use_weather": True,
+        "use_soil": True,
+    }, headers={**headers, "Idempotency-Key": "anita-soil-1"})
+    assert adv.status_code == 200, adv.text
+    adv_body = adv.json()
+    assert not JARGON_PATTERN.search(json.dumps(adv_body))
+    soil_checks = [c for c in adv_body["checks_used"] if "Soil" in c["name"]]
+    assert soil_checks
+    assert "pH 6.8" in soil_checks[0]["detail"]
+    assert "88%" in soil_checks[0]["detail"]
+
+    low_soil = client.post("/api/soil-tests", json={
+        "farm_id": farm_id,
+        "ph": 5.0,
+        "nitrogen": 120,
+        "phosphorus": 6,
+        "potassium": 80,
+        "source": "Lab check",
+    }, headers=headers)
+    assert low_soil.status_code == 201
+    low_adv = client.post("/api/field-advisor/advise", json={
+        "field_id": field_id,
+        "focus": "crop_protection",
+        "crop": "Tomato",
+        "stage": "flowering",
+        "condition": "moderate",
+        "use_weather": True,
+        "use_soil": True,
+    }, headers={**headers, "Idempotency-Key": "anita-soil-2"})
+    assert low_adv.status_code == 200
+    low_checks = [c for c in low_adv.json()["checks_used"] if "Soil" in c["name"]]
+    assert low_checks
+    assert "pH 5.0" in low_checks[0]["detail"]
+    assert "44%" in low_checks[0]["detail"]
+
+
+def test_weather_field_work_window_classifications():
+    from backend.services import weather as weather_svc
+
+    now = datetime(2026, 5, 10, 8, 15, tzinfo=datetime.now().astimezone().tzinfo).astimezone(ZoneInfo("UTC"))
+    observed = now.replace(minute=0, second=0, microsecond=0)
+    first_hour = observed + timedelta(hours=1)
+    hours = [(first_hour + timedelta(hours=offset)).replace(tzinfo=None).isoformat() for offset in range(12)]
+    base_payload = {
+        "latitude": 11.6,
+        "longitude": 76.08,
+        "utc_offset_seconds": 0,
+        "current": {
+            "time": observed.replace(tzinfo=None).isoformat(),
+            "interval": 900,
+            "temperature_2m": 28.0,
+            "relative_humidity_2m": 65.0,
+            "precipitation": 0.0,
+            "rain": 0.0,
+            "wind_speed_10m": 8.0,
+        },
+        "current_units": {
+            "temperature_2m": "°C",
+            "relative_humidity_2m": "%",
+            "precipitation": "mm",
+            "rain": "mm",
+            "wind_speed_10m": "km/h",
+        },
+        "hourly_units": {
+            "precipitation_probability": "%",
+            "wind_speed_10m": "km/h",
+            "temperature_2m": "°C",
+        },
+        "hourly": {
+            "time": hours,
+            "precipitation_probability": [10] * 12,
+            "wind_speed_10m": [8.0] * 12,
+            "temperature_2m": [28.0] * 12,
+        },
+    }
+    good = weather_svc.validate_weather(base_payload, 11.6, 76.08, now)
+    assert good["field_work_window"]["status"] == "good"
+    assert good["field_work_window"]["suitable_hours"] == 6
+
+    wet_payload = json.loads(json.dumps(base_payload))
+    wet_payload["hourly"]["precipitation_probability"] = [80] * 12
+    wet_payload["hourly"]["wind_speed_10m"] = [22.0] * 12
+    caution = weather_svc.validate_weather(wet_payload, 11.6, 76.08, now)
+    assert caution["field_work_window"]["status"] == "caution"
+    assert caution["field_work_window"]["suitable_hours"] == 0

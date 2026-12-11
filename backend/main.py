@@ -24,8 +24,19 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 BACKEND_DIR = Path(__file__).resolve().parent
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+REPO_ROOT = BACKEND_DIR.parent
+for _p in (BACKEND_DIR, REPO_ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from src.hybrid_ranking import get_recommender
+from src.patent_crop_engine import (
+    get_crop_patent_status,
+    record_cultivation_link,
+    record_harvest_outcome,
+    recommend_crops_patent,
+    restore_crop_erp_version,
+)
 
 from database.database import connect, initialize_database
 from patent_v3.api import app as patent_workflow
@@ -93,6 +104,24 @@ class CultivationRequest(BaseModel):
     start_date: date
     planting_basis: Literal["sowing", "transplanting"]
     timezone: str = Field(min_length=1, max_length=64)
+    decision_batch_id: str | None = Field(default=None, max_length=100)
+    area_acres: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+class HarvestOutcomeRequest(BaseModel):
+    actual_planted_crop: str = Field(min_length=1, max_length=100)
+    harvested_area_acres: float = Field(gt=0, allow_inf_nan=False)
+    actual_production: float = Field(ge=0, allow_inf_nan=False)
+    production_unit: Literal["tonnes", "quintals", "kg", "nuts", "bales"] = "tonnes"
+    harvest_date: date
+    execution_confirmed: bool = True
+    outcome_measure_quality: float = Field(default=0.90, gt=0, le=1, allow_inf_nan=False)
+    notes: str = Field(default="", max_length=1500)
+
+
+class CropRestoreRequest(BaseModel):
+    target_version: int = Field(ge=1)
+    reason: str = Field(default="Restored earlier check priorities", max_length=400)
 
 
 class CultivationEventRequest(BaseModel):
@@ -265,6 +294,23 @@ class FarmerCropRequest(BaseModel):
     district_name: str = Field(min_length=1, max_length=120)
     budget: float | None = Field(ge=0, allow_inf_nan=False)
     area_acres: float = Field(gt=0, allow_inf_nan=False)
+
+
+class IntelligentCropRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    state_name: str = Field(min_length=1, max_length=120)
+    district_name: str = Field(min_length=1, max_length=120)
+    budget: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    area_acres: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    field_id: str | None = Field(default=None, max_length=100)
+    season: Literal["Kharif", "Rabi", "Zaid"] | None = None
+    irrigation_method: str | None = Field(default=None, max_length=60)
+    water_availability: Literal["Low", "Moderate", "High"] | None = None
+    soil_ph: float | None = Field(default=None, ge=0, le=14, allow_inf_nan=False)
+    nitrogen: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    phosphorus: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    potassium: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class DecisionRequest(BaseModel):
@@ -488,15 +534,130 @@ def _india_season(day: date) -> str:
 
 @app.post("/api/crops/recommendations")
 def post_farmer_crop_recommendations(payload: FarmerCropRequest) -> dict[str, Any]:
-    return _crop_response(
+    missing = missing_crop_datasets()
+    if missing:
+        raise HTTPException(status_code=503, detail=dataset_setup_message(missing))
+    season_auto = _india_season(datetime.now(ZoneInfo("Asia/Kolkata")).date())
+    result = recommend_crops_patent(
         state_name=payload.state_name,
         district_name=payload.district_name,
         budget=payload.budget,
-        area_hectares=payload.area_acres * 0.40468564224,
-        season=_india_season(datetime.now(ZoneInfo("Asia/Kolkata")).date()),
-        objective="balanced",
-        farmer_inputs=payload.model_dump(),
+        area_acres=payload.area_acres,
+        season=season_auto,
+        top_k=5,
     )
+    result["location"]["village"] = None
+    result["inputs"]["farmer_request"] = payload.model_dump()
+    result["inputs"]["season_source"] = "agronexus_india_calendar_proxy"
+    audit_id = str(uuid.uuid4())
+    with closing(connect()) as db, db:
+        db.execute(
+            "INSERT INTO crop_recommendation_audits(audit_id, payload) VALUES (?, ?)",
+            (audit_id, json.dumps({name: value for name, value in result.items() if name != "top_crops"}, allow_nan=False)),
+        )
+    return {**result, "audit_id": audit_id}
+
+
+@app.post("/api/crops/intelligent-recommend")
+async def post_intelligent_crop_recommendations(
+    payload: IntelligentCropRequest,
+    user: dict[str, Any] | None = Depends(current_user),
+) -> dict[str, Any]:
+    missing = missing_crop_datasets()
+    if missing:
+        raise HTTPException(status_code=503, detail=dataset_setup_message(missing))
+
+    soil_ph = payload.soil_ph
+    nitrogen = payload.nitrogen
+    phosphorus = payload.phosphorus
+    potassium = payload.potassium
+    soil_source = "Farmer input"
+    resolved_area_acres = payload.area_acres
+
+    if payload.field_id:
+        with connect() as db:
+            field_row = db.execute(
+                """SELECT f.farm_id, f.owner_id, fld.area_hectares
+                   FROM fields fld JOIN farms f ON f.farm_id = fld.farm_id
+                   WHERE fld.field_id = ?""",
+                (payload.field_id,),
+            ).fetchone()
+            if field_row and (not user or user["role"] != "farmer" or field_row["owner_id"] == user["user_id"]):
+                if resolved_area_acres is None and field_row["area_hectares"] is not None:
+                    resolved_area_acres = round(float(field_row["area_hectares"]) / 0.40468564224, 4)
+                if all(v is None for v in (soil_ph, nitrogen, phosphorus, potassium)):
+                    st = db.execute(
+                        """SELECT ph, nitrogen, phosphorus, potassium, source
+                           FROM soil_tests WHERE farm_id = ?
+                           ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                        (field_row["farm_id"],),
+                    ).fetchone()
+                    if st:
+                        soil_ph = st["ph"]
+                        nitrogen = st["nitrogen"]
+                        phosphorus = st["phosphorus"]
+                        potassium = st["potassium"]
+                        soil_source = st["source"] or "Saved farm soil test"
+
+    def _run_patent_rec() -> dict[str, Any]:
+        if user is not None:
+            with closing(connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                return recommend_crops_patent(
+                    state_name=payload.state_name,
+                    district_name=payload.district_name,
+                    budget=payload.budget,
+                    area_acres=resolved_area_acres,
+                    field_id=payload.field_id,
+                    season=payload.season,
+                    irrigation_method=payload.irrigation_method,
+                    water_availability=payload.water_availability,
+                    soil_ph=soil_ph,
+                    nitrogen=nitrogen,
+                    phosphorus=phosphorus,
+                    potassium=potassium,
+                    soil_source=soil_source,
+                    top_k=5,
+                    db=db,
+                    owner=str(user["user_id"]),
+                )
+        return recommend_crops_patent(
+            state_name=payload.state_name,
+            district_name=payload.district_name,
+            budget=payload.budget,
+            area_acres=resolved_area_acres,
+            field_id=payload.field_id,
+            season=payload.season,
+            irrigation_method=payload.irrigation_method,
+            water_availability=payload.water_availability,
+            soil_ph=soil_ph,
+            nitrogen=nitrogen,
+            phosphorus=phosphorus,
+            potassium=potassium,
+            soil_source=soil_source,
+            top_k=5,
+        )
+
+    return await run_in_threadpool(_run_patent_rec)
+
+
+@app.get("/api/crops/patent-status")
+def read_crop_patent_status(owner: str = Depends(cultivation_owner)) -> dict[str, Any]:
+    with closing(connect()) as db, db:
+        return get_crop_patent_status(db, owner)
+
+
+@app.post("/api/crops/priorities/restore")
+def restore_crop_priorities(
+    payload: CropRestoreRequest,
+    owner: str = Depends(cultivation_owner),
+) -> dict[str, Any]:
+    try:
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            return restore_crop_erp_version(db, owner, payload.target_version, payload.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/api/crop-intelligence")
@@ -641,7 +802,75 @@ def start_cultivation(
     owner: str = Depends(cultivation_owner),
     key: str = Depends(cultivation_request_key),
 ) -> dict:
-    return cultivation_operation(cultivation.create_cultivation, owner=owner, key=key, **payload.model_dump())
+    def _create_and_link(db: sqlite3.Connection) -> dict:
+        plan = cultivation.create_cultivation(
+            db,
+            owner=owner,
+            key=key,
+            field_id=payload.field_id,
+            crop_name=payload.crop_name,
+            start_date=payload.start_date,
+            planting_basis=payload.planting_basis,
+            timezone=payload.timezone,
+        )
+        link = record_cultivation_link(
+            db,
+            owner=owner,
+            cultivation_id=plan["id"],
+            decision_batch_id=payload.decision_batch_id,
+            actual_planted_crop=plan["crop_name"],
+            area_acres=payload.area_acres,
+            planted_on=plan["start_date"],
+        )
+        return {**plan, "decision_link": link}
+
+    return cultivation_operation(_create_and_link)
+
+
+@app.post("/api/cultivations/{cultivation_id}/harvest", status_code=201)
+def submit_cultivation_harvest(
+    cultivation_id: str,
+    payload: HarvestOutcomeRequest,
+    owner: str = Depends(cultivation_owner),
+    key: str = Depends(cultivation_request_key),
+) -> dict:
+    def _record(db: sqlite3.Connection) -> dict:
+        db.execute("BEGIN IMMEDIATE")
+        planting = cultivation._owned_cultivation(db, cultivation_id, owner)
+        res = record_harvest_outcome(
+            db,
+            owner=owner,
+            key=key,
+            cultivation_id=cultivation_id,
+            actual_planted_crop=payload.actual_planted_crop,
+            harvested_area_acres=payload.harvested_area_acres,
+            actual_production=payload.actual_production,
+            production_unit=payload.production_unit,
+            harvest_date=payload.harvest_date.isoformat(),
+            execution_confirmed=payload.execution_confirmed,
+            outcome_measure_quality=payload.outcome_measure_quality,
+            notes=payload.notes,
+        )
+        if planting["status"] == "active":
+            cultivation.add_event(
+                db,
+                owner=owner,
+                cultivation_id=cultivation_id,
+                key=f"harvest-diary-{key}",
+                kind="harvest",
+                happened_on=payload.harvest_date,
+                memo=(
+                    f"Harvested {payload.actual_production} {payload.production_unit} across "
+                    f"{payload.harvested_area_acres} acres of {payload.actual_planted_crop}. {payload.notes.strip()}"
+                ).strip(),
+                stage=None,
+                task_id=None,
+                related_event_id=None,
+                begin_transaction=False,
+            )
+        return res
+
+    return cultivation_operation(_record)
 
 
 @app.get("/api/fields/{field_id}/active-cultivation")
@@ -753,6 +982,35 @@ def restore_field_priorities(
 @app.get("/api/field-advisor/activity")
 def get_field_advisor_activity(owner: str = Depends(cultivation_owner)) -> dict:
     return cultivation_operation(field_advisor.get_activity_summary, owner=owner)
+
+
+@app.get("/api/soil-tests")
+def list_soil_tests(
+    farm_id: str | None = Query(default=None),
+    user: dict[str, Any] | None = Depends(current_user),
+) -> list[dict[str, Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if farm_id:
+        clauses.append("st.farm_id = ?")
+        params.append(farm_id)
+    if user and user["role"] == "farmer":
+        clauses.append("f.owner_id = ?")
+        params.append(user["user_id"])
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with connect() as db:
+        rows = db.execute(
+            f"""
+            SELECT st.soil_test_id, st.farm_id, st.ph, st.nitrogen, st.phosphorus, st.potassium, st.source, st.created_at
+            FROM soil_tests st
+            JOIN farms f ON f.farm_id = st.farm_id
+            {where}
+            ORDER BY st.created_at DESC, st.rowid DESC
+            LIMIT 25
+            """,
+            params,
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 @app.post("/api/soil-tests", status_code=201)

@@ -34,20 +34,37 @@ function makeKey(ref, payload) {
   return ref.current.key
 }
 
-export default function FieldAdvisor({ field, onAddField, onCheckPhoto, onOpenCrop, onOpenActivity }) {
-  const [focus, setFocus] = useState('crop_protection')
+function formatWindowSpan(startIso, endIso) {
+  if (!startIso || !endIso) return ''
+  const fmt = { hour: 'numeric', minute: '2-digit' }
+  return `${new Date(startIso).toLocaleTimeString('en-IN', fmt)} – ${new Date(endIso).toLocaleTimeString('en-IN', fmt)}`
+}
+
+function formatSoilSummary(soil) {
+  if (!soil) return ''
+  const parts = []
+  if (soil.ph != null) parts.push(`pH ${soil.ph}`)
+  if (soil.nitrogen != null) parts.push(`N ${soil.nitrogen}`)
+  if (soil.phosphorus != null) parts.push(`P ${soil.phosphorus}`)
+  if (soil.potassium != null) parts.push(`K ${soil.potassium}`)
+  return parts.join(' · ') || 'Saved soil record'
+}
+
+export default function FieldAdvisor({ field, initialDraft, onClearDraft, onAddField, onCheckPhoto, onOpenCrop, onOpenActivity }) {
+  const [focus, setFocus] = useState(initialDraft?.focus || 'crop_protection')
   const [overview, setOverview] = useState(null)
+  const [weather, setWeather] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [selectedId, setSelectedId] = useState('')
 
   const [stage, setStage] = useState('')
-  const [condition, setCondition] = useState('')
+  const [condition, setCondition] = useState(initialDraft?.condition ?? '')
   const [useWeather, setUseWeather] = useState(true)
   const [useSoil, setUseSoil] = useState(true)
   const [shareDistrict, setShareDistrict] = useState(true)
-  const [notes, setNotes] = useState('')
+  const [notes, setNotes] = useState(initialDraft?.notes ?? '')
 
   const [helpfulness, setHelpfulness] = useState('')
   const [feedbackNote, setFeedbackNote] = useState('')
@@ -56,6 +73,30 @@ export default function FieldAdvisor({ field, onAddField, onCheckPhoto, onOpenCr
   const fbKeyRef = useRef(null)
 
   const fieldId = field?.field_id
+  const latitude = field?.latitude ?? field?.farm?.latitude
+  const longitude = field?.longitude ?? field?.farm?.longitude
+  const hasCoordinates = Number.isFinite(latitude) && Number.isFinite(longitude)
+
+  useEffect(() => {
+    if (!initialDraft) return
+    if (initialDraft.focus) setFocus(initialDraft.focus)
+    if (initialDraft.condition != null) setCondition(initialDraft.condition)
+    if (initialDraft.notes != null) setNotes(initialDraft.notes)
+  }, [initialDraft])
+
+  useEffect(() => {
+    if (!hasCoordinates) {
+      setWeather(null)
+      return
+    }
+    let active = true
+    api.getWeather(latitude, longitude).then((res) => {
+      if (active) setWeather(res)
+    }).catch(() => {
+      if (active) setWeather(null)
+    })
+    return () => { active = false }
+  }, [hasCoordinates, latitude, longitude])
 
   useEffect(() => {
     if (!fieldId) {
@@ -92,7 +133,7 @@ export default function FieldAdvisor({ field, onAddField, onCheckPhoto, onOpenCr
     const payload = {
       field_id: fieldId,
       focus,
-      crop: overview?.active_crop?.crop_name || null,
+      crop: overview?.active_crop?.crop_name || initialDraft?.crop || null,
       stage: stage || null,
       condition: condition || null,
       use_weather: useWeather,
@@ -201,8 +242,31 @@ export default function FieldAdvisor({ field, onAddField, onCheckPhoto, onOpenCr
           <div className="panel-title">
             <span className="panel-icon"><Compass size={19} aria-hidden="true" /></span>
             <h2>Ask for a next step</h2>
-            {overview.active_crop && <span className="status-tag"><Sprout size={14} /> {overview.active_crop.crop_name}</span>}
+            {(overview.active_crop || initialDraft?.crop) && (
+              <span className="status-tag"><Sprout size={14} /> {overview.active_crop?.crop_name || initialDraft.crop}</span>
+            )}
           </div>
+
+          {initialDraft?.summary && (
+            <div className="notice" role="status">
+              <p><strong>Pre-filled from your plant photo check:</strong> {initialDraft.summary}</p>
+              {onClearDraft && (
+                <button className="text-button" type="button" onClick={onClearDraft}>Dismiss note</button>
+              )}
+            </div>
+          )}
+
+          {weather?.field_work_window && weather.field_work_window.status !== 'unavailable' && (
+            <div className={`notice ${weather.field_work_window.status === 'good' ? 'notice-success' : 'notice-caution'}`} role="status">
+              <p>
+                <strong>Today’s spray &amp; field-work window:</strong> {weather.field_work_window.headline}
+                {weather.field_work_window.best_start && weather.field_work_window.best_end && (
+                  <> ({formatWindowSpan(weather.field_work_window.best_start, weather.field_work_window.best_end)})</>
+                )}
+              </p>
+              <p className="muted">{weather.field_work_window.summary}</p>
+            </div>
+          )}
 
           <form className="form-stack" onSubmit={handleAdvise}>
             <div className="form-grid">
@@ -242,7 +306,12 @@ export default function FieldAdvisor({ field, onAddField, onCheckPhoto, onOpenCr
               </label>
               <label className="checkbox-row">
                 <input type="checkbox" checked={useSoil} onChange={(e) => setUseSoil(e.target.checked)} disabled={busy} />
-                <span>Include soil moisture and fertility checks</span>
+                <span>
+                  Include soil moisture and fertility checks
+                  {overview.latest_soil_test
+                    ? <small className="muted"> · Latest farm soil test: {formatSoilSummary(overview.latest_soil_test)}</small>
+                    : <small className="muted"> · No saved soil test yet</small>}
+                </span>
               </label>
               <label className="checkbox-row">
                 <input type="checkbox" checked={shareDistrict} onChange={(e) => setShareDistrict(e.target.checked)} disabled={busy} />

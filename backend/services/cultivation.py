@@ -86,6 +86,16 @@ def _plan(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
            FROM cultivation_events WHERE cultivation_id = ? ORDER BY happened_on DESC, rowid DESC""",
         (cultivation_id,),
     ).fetchall()
+    decision_link = None
+    try:
+        link_row = db.execute(
+            "SELECT payload_json FROM crop_selection_events WHERE owner_id = ? AND kind = 'cultivation_link' AND id = ?",
+            (row["created_by"], cultivation_id),
+        ).fetchone()
+        if link_row is not None:
+            decision_link = json.loads(link_row["payload_json"])
+    except sqlite3.OperationalError:
+        decision_link = None
     return {
         "id": cultivation_id,
         **{key: row[key] for key in ("field_id", "crop_id", "crop_name", "start_date", "planting_basis", "timezone", "status", "template_version")},
@@ -94,6 +104,7 @@ def _plan(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "stage": next((e["stage"] for e in events if e["kind"] == "stage"), None),
         "tasks": [dict(task) for task in tasks],
         "events": [dict(event) for event in events],
+        "decision_link": decision_link,
     }
 
 

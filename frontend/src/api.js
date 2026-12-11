@@ -99,6 +99,8 @@ export const api = {
     request('/api/evidence/recommend-crops', { method: 'POST', body: JSON.stringify(data) }),
   recommendFarmerCrops: (data) =>
     request('/api/crops/recommendations', { method: 'POST', body: JSON.stringify(data) }),
+  recommendIntelligentCrops: (data) =>
+    request('/api/crops/intelligent-recommend', { method: 'POST', body: JSON.stringify(data) }),
   getPlantHealthCrops: () => request('/api/plant-health/crops'),
   checkPlantPhoto: (crop, photo, signal, cultivationId) =>
     request('/api/plant-health/check?' + new URLSearchParams({
@@ -121,6 +123,10 @@ export const api = {
   getCultivationPlan: (id) => request(`/api/cultivations/${encodeURIComponent(id)}/plan`),
   startCultivation: (data, key) =>
     request('/api/cultivations', {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
+    }),
+  submitCultivationHarvest: (id, data, key) =>
+    request(`/api/cultivations/${encodeURIComponent(id)}/harvest`, {
       method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),
     }),
   logCultivationEvent: (id, data, key) =>
@@ -160,6 +166,10 @@ export const api = {
       method: 'POST', body: JSON.stringify(data),
     }),
   getFieldAdvisorActivity: () => request('/api/field-advisor/activity'),
+  listSoilTests: (farmId = '') =>
+    request(`/api/soil-tests${farmId ? `?farm_id=${encodeURIComponent(farmId)}` : ''}`),
+  createSoilTest: (data) =>
+    request('/api/soil-tests', { method: 'POST', body: JSON.stringify(data) }),
   getResearchStatus: () => request('/api/research/status'),
   runResearchBenchmark: (data) =>
     request('/api/research/benchmarks', { method: 'POST', body: JSON.stringify(data) }),

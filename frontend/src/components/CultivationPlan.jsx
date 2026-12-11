@@ -101,7 +101,77 @@ function DiaryEntry({ plan, onSave, busy }) {
   )
 }
 
-function StartCultivation({ fieldId, selectedCrop, onStart, busy, onCropSelection }) {
+function HarvestFeedback({ plan, field, busy, onRecordHarvest }) {
+  const defaultArea = field?.area_hectares ? String(Number((field.area_hectares / 0.40468564224).toFixed(2))) : '1.0'
+  const [area, setArea] = useState(defaultArea)
+  const [production, setProduction] = useState('')
+  const [unit, setUnit] = useState('tonnes')
+  const [harvestDate, setHarvestDate] = useState(() => todayIn(plan.timezone))
+  const [notes, setNotes] = useState('')
+  const [result, setResult] = useState(null)
+
+  async function submit(event) {
+    event.preventDefault()
+    const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+    const res = await onRecordHarvest({
+      actual_planted_crop: plan.crop_name,
+      harvested_area_acres: Number(area),
+      actual_production: Number(production),
+      production_unit: unit,
+      harvest_date: harvestDate,
+      execution_confirmed: true,
+      notes,
+    }, key)
+    if (res) {
+      setResult(res)
+      setProduction('')
+      setNotes('')
+    }
+  }
+
+  return (
+    <form className="panel form-stack" onSubmit={submit}>
+      <div className="panel-title"><span className="panel-icon"><Check size={19} /></span><h2>Record harvest yield</h2></div>
+      <p className="muted">Record what you harvested for {plan.crop_name}. AgroNexus keeps harvest units separate and uses compatible harvests to improve future crop comparisons.</p>
+      <div className="form-grid">
+        <label>Harvested area (acres)
+          <input type="number" step="0.01" min="0.05" required value={area} onChange={(e) => setArea(e.target.value)} disabled={busy} />
+        </label>
+        <label>Actual harvest
+          <input type="number" step="0.01" min="0" required placeholder="e.g. 4.2" value={production} onChange={(e) => setProduction(e.target.value)} disabled={busy} />
+        </label>
+        <label>Unit
+          <select value={unit} onChange={(e) => setUnit(e.target.value)} disabled={busy}>
+            <option value="tonnes">Tonnes</option>
+            <option value="quintals">Quintals</option>
+            <option value="kg">Kilograms (kg)</option>
+            <option value="nuts">Nuts</option>
+            <option value="bales">Bales</option>
+          </select>
+        </label>
+        <label>Harvest date
+          <input type="date" required min={plan.start_date} max={todayIn(plan.timezone)} value={harvestDate} onChange={(e) => setHarvestDate(e.target.value)} disabled={busy} />
+        </label>
+      </div>
+      <label>Harvest notes (optional)
+        <input maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Rainfall, pests, or grain quality notes" disabled={busy} />
+      </label>
+      <div className="form-actions">
+        <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? 'Saving harvest…' : 'Save harvest result'}</button>
+      </div>
+      {result && (
+        <p className="notice notice-success" role="status">
+          Harvest revision #{result.revision} recorded.{' '}
+          {result.learning?.relationship_updated
+            ? 'Added to crop history to refine future recommendations.'
+            : 'Saved to season history (kept separate until a matching recommendation link is available).'}
+        </p>
+      )}
+    </form>
+  )
+}
+
+function StartCultivation({ fieldId, selectedCrop, selectedDecisionBatchId, onStart, busy, onCropSelection }) {
   const [form, setForm] = useState({
     crop_name: selectedCrop, start_date: '', planting_basis: '', timezone: 'Asia/Kolkata',
   })
@@ -110,7 +180,7 @@ function StartCultivation({ fieldId, selectedCrop, onStart, busy, onCropSelectio
   return (
     <form className="panel form-stack planting-form" onSubmit={(event) => {
       event.preventDefault()
-      onStart({ field_id: fieldId, ...form })
+      onStart({ field_id: fieldId, ...form, decision_batch_id: selectedDecisionBatchId || null })
     }}>
       <div className="panel-title"><span className="panel-icon"><Plus size={19} /></span><h2>Record a planting</h2></div>
       <p className="muted">Fill this in once you’ve planted. AgroNexus will open a diary for this crop and show any growing guide available for your area.</p>
@@ -213,7 +283,7 @@ const sections = [
   { id: 'care', title: 'Next step', icon: ArrowRight },
 ]
 
-export default function CultivationPlan({ field, preferredSection, selectedCrop, onCultivationStarted, onFarmSetup, onCropSelection, onCheckPhoto, onOpenAdvisor }) {
+export default function CultivationPlan({ field, preferredSection, selectedCrop, selectedDecisionBatchId, onCultivationStarted, onFarmSetup, onCropSelection, onCheckPhoto, onOpenAdvisor }) {
   const fieldId = field?.field_id
   const [openingFromCropFinder] = useState(() => Boolean(selectedCrop))
   const [history, setHistory] = useState(null)
@@ -346,7 +416,7 @@ export default function CultivationPlan({ field, preferredSection, selectedCrop,
           {history.map((entry) => <option key={entry.id} value={entry.id}>{entry.crop_name} · {formatDate(entry.start_date)} · {entry.status === 'active' ? 'Growing' : 'Closed'}</option>)}
         </select></label>
       </div>}
-      {history && !loading && field.active && !plan && !activeEntry && <StartCultivation fieldId={fieldId} selectedCrop={selectedCrop} onStart={start} busy={busy} onCropSelection={onCropSelection} />}
+      {history && !loading && field.active && !plan && !activeEntry && <StartCultivation fieldId={fieldId} selectedCrop={selectedCrop} selectedDecisionBatchId={selectedDecisionBatchId} onStart={start} busy={busy} onCropSelection={onCropSelection} />}
       {history && !loading && !field.active && !plan && <p className="panel muted">Choose an active field to record a new planting.</p>}
       {plan && !loading && <>
         <section className="panel season-summary">
@@ -364,7 +434,20 @@ export default function CultivationPlan({ field, preferredSection, selectedCrop,
           ))}
         </div>
         {section === 'tasks' && <Tasks plan={plan} stages={stages} busy={busy} onSave={saveEntry} />}
-        {section === 'diary' && <Diary plan={plan} stages={stages} busy={busy} onSave={saveEntry} />}
+        {section === 'diary' && <>
+          <HarvestFeedback plan={plan} field={field} busy={busy} onRecordHarvest={async (payload, key) => {
+            try {
+              const res = await api.submitCultivationHarvest(plan.id, payload, key)
+              const refreshed = await api.getCultivationPlan(plan.id)
+              display(refreshed)
+              return res
+            } catch (err) {
+              setError(err.message)
+              return null
+            }
+          }} />
+          <Diary plan={plan} stages={stages} busy={busy} onSave={saveEntry} />
+        </>}
         {section === 'guidance' && <Guidance plan={plan} />}
         {section === 'care' && <CropCare key={plan.id} plan={plan} onDiary={() => setSection('diary')}
           onPhoto={() => onCheckPhoto(plan)} onOpenAdvisor={onOpenAdvisor} onDiaryChange={async () => {

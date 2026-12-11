@@ -63,6 +63,100 @@ def _utc_timestamp(value):
     return stamp.replace(tzinfo=timezone.utc)
 
 
+def _unavailable_work_window():
+    return {
+        "status": "unavailable",
+        "headline": "Spray window unavailable",
+        "summary": "Live hourly forecast could not be loaded right now.",
+        "best_start": None,
+        "best_end": None,
+        "suitable_hours": 0,
+        "total_hours": 0,
+        "hours": [],
+    }
+
+
+def _optional_hourly_series(hourly, hourly_units, hourly_times, field_name, allowed_units, lower, upper):
+    values = hourly.get(field_name)
+    if values is None or hourly_units.get(field_name) not in allowed_units or len(values) != len(hourly_times):
+        return {}
+    series = {}
+    for stamp_raw, raw_val in zip(hourly_times, values):
+        val = finite(raw_val)
+        if val is not None and lower <= val <= upper:
+            series[_utc_timestamp(stamp_raw)] = val
+    return series
+
+
+def _build_field_work_window(hourly, hourly_units, window, current_values):
+    hourly_times = hourly["time"]
+    winds = _optional_hourly_series(hourly, hourly_units, hourly_times, "wind_speed_10m", {"km/h"}, 0, 500)
+    temps = _optional_hourly_series(hourly, hourly_units, hourly_times, "temperature_2m", {"°C", "C"}, -90, 60)
+
+    slots = []
+    reasons_seen = []
+    for stamp, rain_prob in window:
+        wind = winds.get(stamp, current_values.get("wind_speed"))
+        temp = temps.get(stamp, current_values.get("temperature"))
+        reasons = []
+        if rain_prob >= 40:
+            reasons.append("rain likely")
+        if wind is not None and wind > 15:
+            reasons.append("strong wind")
+        if temp is not None and temp > 35:
+            reasons.append("high heat")
+        for r in reasons:
+            if r not in reasons_seen:
+                reasons_seen.append(r)
+        slots.append({
+            "start": (stamp - timedelta(hours=1)).isoformat(),
+            "end": stamp.isoformat(),
+            "rain_probability": round(rain_prob),
+            "wind_speed": round(wind, 1) if wind is not None else None,
+            "temperature": round(temp, 1) if temp is not None else None,
+            "suitable": len(reasons) == 0,
+            "caution_reason": ", ".join(reasons) if reasons else None,
+        })
+
+    best_span, current_span = [], []
+    for slot in slots:
+        if slot["suitable"]:
+            current_span.append(slot)
+            if len(current_span) > len(best_span):
+                best_span = list(current_span)
+        else:
+            current_span = []
+
+    suitable_total = sum(1 for s in slots if s["suitable"])
+    best_start = best_span[0]["start"] if best_span else None
+    best_end = best_span[-1]["end"] if best_span else None
+    if len(best_span) >= 3:
+        status = "good"
+        headline = "Good window for spraying or field work"
+        summary = f"Dry conditions with manageable wind expected for {suitable_total} of the next {len(slots)} hours."
+    elif len(best_span) >= 1:
+        status = "fair"
+        headline = "Short dry window ahead"
+        caution_note = f" Watch out for {' and '.join(reasons_seen)} in other hours." if reasons_seen else ""
+        summary = f"{suitable_total} of the next {len(slots)} hours look calm and dry.{caution_note}"
+    else:
+        status = "caution"
+        headline = "Hold off on spraying right now"
+        detail = " and ".join(reasons_seen) if reasons_seen else "unsettled weather"
+        summary = f"Upcoming {len(slots)} hours show {detail}; wait for calmer, drier conditions before spraying."
+
+    return {
+        "status": status,
+        "headline": headline,
+        "summary": summary,
+        "best_start": best_start,
+        "best_end": best_end,
+        "suitable_hours": suitable_total,
+        "total_hours": len(slots),
+        "hours": slots,
+    }
+
+
 def validate_weather(payload, latitude, longitude, now, provider="Open-Meteo"):
     grid_lat, grid_lon = _coordinates(payload)
     longitude_delta = abs((grid_lon - longitude + 180) % 360 - 180)
@@ -101,6 +195,7 @@ def validate_weather(payload, latitude, longitude, now, provider="Open-Meteo"):
         "units": {**units, "rain_probability": "%"},
         "rain_probability_window_hours": RAIN_WINDOW_HOURS,
         "rain_probability_window": {"start": start.isoformat(), "end": end.isoformat(), "aggregation": "maximum_hourly_probability"},
+        "field_work_window": _build_field_work_window(hourly, payload["hourly_units"], window, values),
         "fetched_at": now.isoformat(),
     }
 
@@ -122,13 +217,14 @@ def get_weather(latitude, longitude):
             observation = _utc_timestamp(snapshot["observed_at"])
             if 0 <= age <= WEATHER_CACHE_TTL_MINUTES * 60 and start >= now and observation >= now - timedelta(hours=2):
                 LOGGER.info("weather_provider_status=cached provider=%s", provider)
-                return {**snapshot, "provider_status": "cached", "stale": False, "age_seconds": round(age)}
+                return {**snapshot, "field_work_window": snapshot.get("field_work_window") or _unavailable_work_window(),
+                        "provider_status": "cached", "stale": False, "age_seconds": round(age)}
         except (ValueError, KeyError, TypeError):
             snapshot, age = None, None
 
     params = {
         "latitude": latitude, "longitude": longitude, "timezone": "GMT", "current": ",".join(UNIT_MAP),
-        "hourly": "precipitation_probability", "forecast_days": 2,
+        "hourly": "precipitation_probability,wind_speed_10m,temperature_2m", "forecast_days": 2,
         "temperature_unit": "celsius", "wind_speed_unit": "kmh", "precipitation_unit": "mm",
     }
     if WEATHER_PROVIDER_API_KEY and WEATHER_PROVIDER_URL:
@@ -152,11 +248,12 @@ def get_weather(latitude, longitude):
     if snapshot and age is not None and 0 <= age < 24 * 3600:
         LOGGER.info("weather_provider_status=stale provider=%s", provider)
         return {**snapshot, "provider_status": "stale", "stale": True, "age_seconds": round(age),
-                "rain_probability": None}
+                "rain_probability": None, "field_work_window": _unavailable_work_window()}
     LOGGER.info("weather_provider_status=unavailable provider=%s", provider)
     return {
         "provider_status": "unavailable", "source": provider, "stale": False, "age_seconds": None,
         "coordinates": {"latitude": latitude, "longitude": longitude}, "provider_coordinates": None,
         "temperature": None, "humidity": None, "precipitation": None, "rain": None,
         "wind_speed": None, "rain_probability": None, "observed_at": None, "units": None,
+        "field_work_window": _unavailable_work_window(),
     }

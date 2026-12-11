@@ -486,7 +486,7 @@ def get_or_build_index(cases: tuple[Case, ...], mask: tuple[str, ...], weights: 
     """Return a cached HistoricalContextIndex when cases, mask, cutoff, and ERP weights match."""
     combined = _normalized_mask_weights(tuple(mask), weights, profile, mode)
     weights_digest = sha256(dumps(combined, sort_keys=True).encode()).hexdigest()[:16]
-    cases_key = tuple((c.episode, c.revision, c.seq, c.eligible) for c in cases)
+    cases_key = tuple((c.episode, c.revision, c.seq, c.eligible, len(c.context), c.residual_ref) for c in cases)
     cache_key = (cases_key, tuple(mask), weights_digest, mode, metric_version, cutoff)
     with _INDEX_CACHE_LOCK:
         cached = _INDEX_CACHE.get(cache_key)

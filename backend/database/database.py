@@ -21,6 +21,7 @@ SCHEMA_PATH = DATABASE_DIR / "schema.sql"
 CULTIVATION_MIGRATION = DATABASE_DIR / "migrations" / "003_cultivations.sql"
 CROP_CARE_MIGRATION = DATABASE_DIR / "migrations" / "004_crop_care.sql"
 FIELD_ADVISOR_MIGRATION = DATABASE_DIR / "migrations" / "005_field_advisory.sql"
+CROP_PATENT_MIGRATION = DATABASE_DIR / "migrations" / "006_crop_patent_lifecycle.sql"
 
 
 def connect(database_path: str | Path | None = None) -> sqlite3.Connection:
@@ -65,6 +66,7 @@ def initialize_database(database_path: str | Path | None = None) -> Path:
             (3, CULTIVATION_MIGRATION),
             (4, CROP_CARE_MIGRATION),
             (5, FIELD_ADVISOR_MIGRATION),
+            (6, CROP_PATENT_MIGRATION),
         ):
             if not connection.execute("SELECT 1 FROM schema_migrations WHERE version = ?", (version,)).fetchone():
                 connection.commit()

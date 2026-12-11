@@ -865,18 +865,53 @@ def retrieve_dct_rag_evidence(
 ) -> dict[str, Any]:
     """
     Decision-Contextualized Retrieval-Augmented Generation (DCT-RAG).
-    Retrieves domain guidelines conditioned on (decision_type, crop, stage, weather/disease context, and deficits).
+    Retrieves domain guidelines conditioned strictly on available verified context terms and deficits.
+    Missing attributes are omitted from the query rather than substituted with fabricated defaults.
     """
-    crop = str(context.get("crop", "general")).strip().lower()
-    stage = str(context.get("crop_stage", "flowering")).strip().lower()
-    severity = str(context.get("disease_severity", "moderate")).strip().lower()
-    rain = float(context.get("rain_probability", context.get("weather_rain_probability", 25.0)) or 0.0)
-    humidity = float(context.get("air_humidity", context.get("humidity", 65.0)) or 65.0)
-    rain_tag = "high rain washout" if rain >= 45 else "dry window low rain"
-    hum_tag = "high humidity" if humidity >= 75 else "moderate humidity"
-    deficit_terms = " ".join(d.get("attribute", "") for d in (deficits or []))
+    missing_attributes: list[str] = []
+    terms: list[str] = [decision_type]
 
-    query = f"{decision_type} {crop} {stage} {severity} {rain_tag} {hum_tag} {deficit_terms}".strip()
+    crop_raw = context.get("crop")
+    if crop_raw is not None and str(crop_raw).strip():
+        terms.append(str(crop_raw).strip().lower())
+    else:
+        missing_attributes.append("crop")
+
+    stage_raw = context.get("crop_stage")
+    if stage_raw is not None and str(stage_raw).strip():
+        terms.append(str(stage_raw).strip().lower())
+    else:
+        missing_attributes.append("crop_stage")
+
+    severity_raw = context.get("disease_severity")
+    if severity_raw is not None and str(severity_raw).strip():
+        terms.append(str(severity_raw).strip().lower())
+    else:
+        missing_attributes.append("disease_severity")
+
+    rain_raw = context.get("rain_probability")
+    if rain_raw is None:
+        rain_raw = context.get("weather_rain_probability")
+    if rain_raw is not None and math.isfinite(float(rain_raw)):
+        rain = float(rain_raw)
+        terms.append("high rain washout" if rain >= 45 else "dry window low rain")
+    else:
+        missing_attributes.append("rain_probability")
+
+    hum_raw = context.get("air_humidity")
+    if hum_raw is None:
+        hum_raw = context.get("humidity")
+    if hum_raw is not None and math.isfinite(float(hum_raw)):
+        humidity = float(hum_raw)
+        terms.append("high humidity" if humidity >= 75 else "moderate humidity")
+    else:
+        missing_attributes.append("air_humidity")
+
+    deficit_terms = " ".join(str(d.get("attribute", "")).strip() for d in (deficits or []) if d.get("attribute"))
+    if deficit_terms:
+        terms.append(deficit_terms)
+
+    query = " ".join(terms).strip()
 
     corpus_texts = [
         f"{doc['decision_type']} {doc['crop']} {doc['title']} {doc['tags']} {doc['guidance']}"
@@ -910,4 +945,5 @@ def retrieve_dct_rag_evidence(
     return {
         "Contextual_query": query,
         "documents": retrieved_docs,
+        "missing_context_attributes": missing_attributes,
     }

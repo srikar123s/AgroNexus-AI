@@ -1,0 +1,28 @@
+# AgroNexus-AI Patent-to-Code Traceability & Compatibility Audit
+
+**Authoritative Patent Specification:** `02-IPR-R003` (*Adaptive Evidence-Driven Agricultural Decision Processing System with Context-Dependent Intervention Learning and Outcome-Based Evidence Requirement Adaptation*, 54 pages).  
+**Update Milestone:** Final Independent Technical Review V2 Corrections Completed.
+
+---
+
+## 1. Authoritative Hierarchy & Design Decisions Enforced
+
+1. **Single Mathematical Core ([backend/patent_v3/reference.py](file:///c:/Users/srikar/Downloads/all%20projects/AgroNexus-AI/backend/patent_v3/reference.py)):** Reused exclusively across `A0–A6`. During V2 corrections, resolved a subtle `_INDEX_CACHE` key collision inside `get_or_build_index` by adding `(len(c.context), c.residual_ref)` to `cases_key`, preventing operational `ledger` cases from aliasing `audit_cases` with identical `(episode, revision, seq, eligible)`.
+2. **Option A Approved Input Contract:** `POST /api/crops/recommendations`, `POST /api/crops/intelligent-recommend`, and `Workspace.jsx` require **only 4 initial farmer inputs**: `State`, `District`, `Budget`, and `Land area (acres)`. Season, district climate, SHC distributions, and optional saved plot lab tests are acquired via true lazy `A1` gating (`withheld_by_erp_policy` when excluded and unaudited).
+3. **Preserved ML Artifacts & Synchronized Outcome Contract:** Retained `suitability_full_model.joblib`, `suitability_coldstart_model.joblib`, and `productivity_model.joblib`. Synchronized `rel_yield_z_to_index(z) = clip(50 + 12.5 * clip(z, -4, 4), 0, 100)` with [`src/feature_engineering.py`](file:///c:/Users/srikar/Downloads/all%20projects/AgroNexus-AI/src/feature_engineering.py) (`ddof=1`, `std_fallback=0.5`, `TRAIN_CUTOFF=2011`), persisted as [`outcome_normalization_v1.json`](file:///c:/Users/srikar/Downloads/all%20projects/AgroNexus-AI/models/crop_recommender/outcome_normalization_v1.json).
+
+---
+
+## 2. Final Patent-to-Code Traceability Matrix (V2 Verified)
+
+| Mechanism / Claim | Patent Section | Implementation Location | Status (V2) | V2 Verification & Corrections Applied |
+| :--- | :--- | :--- | :--- | :--- |
+| **A0 — Evidence Validation & Conflict Handling** | §7.2, Claims 1, 13 | `patent_v3/reference.py`, `src/patent_crop_engine.py`, `field_advisor.py`, `crop_care.py` | **Fully implemented and verified** | Missing (`None`) separated from `0.0`; harvest `actual_production == 0.0` valid with compatible unit/version; incompatible DES units (`nuts`, `bales`, `tonnes` mismatches) & zero-median crops rejected. |
+| **A1 — Two-Tier ERP & True Lazy Acquisition** | §7.3–7.4, Claims 1–5 | `patent_v3/reference.py`, `src/patent_crop_engine.py`, `src/hybrid_ranking.py` | **Fully implemented and verified** | **V2 Fix:** Optional providers (`district_history`, `district_shc_soil`, `plot_soil_test`, `water_irrigation`) deferred until after `erp.included | select_audit_attributes(...)`; real skipped calls & bytes logged in `acquisition_telemetry`. |
+| **A2 — Operational vs Stable Reference Distance & Indexing** | §7.5–7.6, §7.14, Claims 6, 7, 15 | `patent_v3/reference.py` (`a2_context`, `a2_distance2`, `get_or_build_index`) | **Fully implemented and verified** | **V2 Fix:** Added `(len(c.context), c.residual_ref)` to `_INDEX_CACHE` key (`get_or_build_index`), eliminating silent operational-vs-audit cache aliasing in `B11` dual learning. |
+| **A3 — ADIE-1 Utility & Hard Constraints** | §7.7, Claim 8 | `patent_v3/reference.py` (`a3_candidate_score`), `src/patent_crop_engine.py` | **Fully implemented and verified** | **V2 Fix:** Removed `final_score + 0.35 * episodic_delta` heuristic; ranks strictly by exact `a3_candidate_score` (`adie_utility`), keeping `ml_hybrid_score` & `ml_suitability_prob` separate. |
+| **A4 — Execution-Linked ACER & Cost Lineage** | §7.8–7.9, Claims 9, 10, 14 | `src/patent_crop_engine.py`, `backend/services/field_advisor.py` | **Fully implemented and verified** | **V2 Fix:** Removed `crop-exec-` wildcard & `0.03` fallback cost; strictly resolves `(owner_id, execution_id) -> cultivation_link -> decision_batch_id -> crop_decisions[crop]`, stamping `normalization_version`. |
+| **A5 — Stable Reference CNDA & Claim 19 Audit Sampling** | §7.10, §7.17, Claims 11, 17, 19 | `patent_v3/reference.py` (`a5_screen_all`, `select_audit_attributes`), `patent_crop_engine.py` | **Fully implemented and verified** | Anchor excluded from reference neighborhood; zero-correlation & CNDA-disabled ablations yield `0` false promotions. |
+| **A6 — Disjoint Confirmation, Safety Gates & Rollback** | §7.12–7.13, Claims 12, 17 | `patent_v3/reference.py`, `src/patent_crop_engine.py`, `backend/services/field_advisor.py` | **Fully implemented and verified** | **V2 Fix:** Replaced `out_vals = 0.0` placeholder & literal `0` violations with explicit hard-constraint checks (`violations`), paired counterfactual guard (`paired_counterfactual_unavailable`), & powered `a6_promote` + rollback tests. |
+| **Cultivation Lifecycle & Tenant Isolation** | §7.21, Claim 14 | `cultivation.py`, `patent_crop_engine.py`, `field_advisor.py` | **Fully implemented and verified** | **V2 Fix:** `_load_crop_cases` and `field_advisor.py` SQL queries scoped strictly by `WHERE owner_id = ?`; Farmer B cannot read Farmer A's ACERs or evidence costs. |
+| **Chronological Replay & Validation Benchmark** | Experimental §8 | `scripts/run_crop_patent_validation.py` | **Fully implemented and verified** | **V2 Fix:** Eliminated pre-2012 normalization/cohort leakage (`Crop_Year < t` causal normalization & cohort frozen `<= 2006`); genuine frozen baseline (`1,871` cases); dev tuning (`2003–2006`); Hoeffding-powered `B00–B11` + ablations. |

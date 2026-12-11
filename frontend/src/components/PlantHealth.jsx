@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, ImagePlus, Leaf, ScanLine } from 'lucide-react'
+import { ArrowRight, Camera, ImagePlus, Leaf, ScanLine } from 'lucide-react'
 import { api } from '../api'
 import { PageHeading } from './Workspace'
 
@@ -11,7 +11,7 @@ const resultCopy = {
   unclear: ['Couldn’t tell from this photo', 'Try another close-up of the affected part in daylight. If the signs persist, show the plant to a local crop adviser.'],
 }
 
-export default function PlantHealth({ preferredCrop, cultivationId, onDetach, onBackToCrop }) {
+export default function PlantHealth({ preferredCrop, cultivationId, onDetach, onBackToCrop, onOpenAdvisor }) {
   const [catalog, setCatalog] = useState(null)
   const [catalogError, setCatalogError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -226,9 +226,16 @@ export default function PlantHealth({ preferredCrop, cultivationId, onDetach, on
         <div className="panel-title"><span className="panel-icon"><Leaf size={19} /></span><h2>{copy[0]}</h2></div>
         {result.findings.length > 0 && <ul className="plant-findings">{result.findings.map(({ name }) => <li key={name}>{name}</li>)}</ul>}
         <p>{copy[1]}</p>
-        {result.check_id && <div>
-          <button className="btn btn-secondary" type="button" onClick={onBackToCrop}>Back to my crop</button>
-        </div>}
+        <div className="form-actions">
+          {onOpenAdvisor && (
+            <button className="btn btn-primary" type="button" onClick={() => onOpenAdvisor(result)}>
+              Get next step in Field advisor <ArrowRight size={17} />
+            </button>
+          )}
+          {result.check_id && (
+            <button className="btn btn-secondary" type="button" onClick={onBackToCrop}>Back to my crop</button>
+          )}
+        </div>
       </section>}
     </div>
   )
