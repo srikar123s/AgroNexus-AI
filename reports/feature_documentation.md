@@ -22,14 +22,14 @@
 | `state_season_prevalence` | Historical Crop Production (pre-target) | proportion [0,1] | 0.00% | Suitability ML (grouped generalization) | Validated |
 | `national_season_prevalence` | Historical Crop Production (pre-target) | proportion [0,1] | 0.00% | Suitability ML (cold-start baseline) | Validated |
 | `seas_tmean_prior` | Weighted District Climate (2000-2024) | °C | 1.06% | Suitability ML + Agronomic Rule | Validated - No future weather |
-| `seas_rain_prior` | Weighted District Climate (2000-2024) | mm | 1.09% | Suitability ML + Agronomic Rule | Validated - Proxy noted for Rabi/Zaid |
+| `seas_rain_prior` | Weighted District Climate (2000-2024) | mm | 1.06% | Suitability ML + Agronomic Rule | Validated - Proxy noted for Rabi/Zaid |
 | `rain_cv_10yr` | Weighted District Climate (2000-2024) | ratio | 1.11% | Suitability ML + Risk Layer | Validated |
 | `hot_days_10yr` | Weighted District Climate (2000-2024) | days/yr | 1.06% | Suitability ML + Risk Layer | Validated |
 | `cold_nights_10yr` | Weighted District Climate (2000-2024) | days/yr | 1.06% | Suitability ML + Risk Layer | Validated |
 | `dry_days_10yr` | Weighted District Climate (2000-2024) | days/yr | 1.09% | Suitability ML + Risk Layer | Validated |
 | `heavy_rain_days_10yr` | Weighted District Climate (2000-2024) | days/yr | 1.09% | Suitability ML + Risk Layer | Validated |
 | `temp_suitability_fit` | Engineered (Catalog x Climate) | score [0,100] | 1.06% | Suitability ML + Hybrid | Validated |
-| `rain_suitability_fit` | Engineered (Catalog x Climate) | score [0,100] | 1.09% | Suitability ML + Hybrid | Validated |
+| `rain_suitability_fit` | Engineered (Catalog x Climate) | score [0,100] | 1.06% | Suitability ML + Hybrid | Validated |
 | `duration_suitability_fit` | Engineered (Catalog x Season) | score [0,100] | 0.00% | Suitability ML + Hybrid | Validated |
 | `lag1_rel_yield_z` | Historical Crop Production (t-1) | z-score | 19.83% | Productivity ML | Validated |
 | `prior_mean_rel_yield_z` | Historical Crop Production (< t) | z-score | 19.83% | Productivity ML | Validated |

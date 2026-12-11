@@ -44,11 +44,22 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-# Raw data, runtime datasets and generated exports stay local.
+# Raw data, runtime datasets, backups and generated exports stay local.
 /data/*
 !/data/README.md
+/backups/
+*.parquet
+/*.csv
+/UNIFIED_DATASET_MANIFEST.json
 /backend/crop_recommendation/data/agronexus_village_soil_level_aggregates_v4.csv
 /backend/crop_recommendation/weather_cache/
+
+# Generated reports, audits, plans and tests stay local.
+/reports/*
+/tests/
+/*.md
+!/README.md
+!/README-PATENT-BACKEND.md
 
 # Model artifacts require provenance and a distribution decision.
 /models/*
@@ -63,6 +74,7 @@ lerna-debug.log*
 /project-file-inventory.txt
 /AgroNexus_AI_Review_Package.zip
 /AgroNexus_AI_Review_Package_*.zip
+/AgroNexus_AI_Final_Technical_Review_V2.zip
 /AgroNexus_AI_Complete_Project_Architecture.docx
 /AgroNexus_AI_Literature_Review_20_Software_Only.docx
 /docs/patent form agronexus.docx

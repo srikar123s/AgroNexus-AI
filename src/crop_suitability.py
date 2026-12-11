@@ -18,6 +18,28 @@ SEASON_HORIZONS_DAYS = {
 IRRIGATED_METHODS = {"canal", "borewell", "openwell", "drip", "sprinkler", "mixed", "irrigated"}
 
 
+def seasonal_rain_bounds(
+    rain_min: float,
+    rain_max: float,
+    season: str,
+    dur_min: float,
+    dur_max: float,
+) -> tuple[float, float]:
+    """
+    Scale FAO EcoCrop annual-equivalent rainfall requirements [rain_min, rain_max]
+    to the crop's active seasonal growing window (clipped to [0.25, 1.0]) so seasonal
+    rainfall totals (Kharif/Rabi/Summer) are compared on compatible time scales.
+    """
+    s_key = norm_season(season)
+    if s_key == "wholeyear" or float(dur_min) >= 240.0:
+        return float(rain_min), float(rain_max)
+    _, h_hi = SEASON_HORIZONS_DAYS.get(s_key, (75.0, 160.0))
+    crop_mid = 0.5 * (float(dur_min) + float(dur_max))
+    eff_days = max(30.0, min(crop_mid, float(h_hi)))
+    frac = float(np.clip(eff_days / 365.0, 0.25, 1.0))
+    return round(float(rain_min) * frac, 2), round(float(rain_max) * frac, 2)
+
+
 def range_suitability(value: float | None, low: float, high: float, *, soft_margin: float = 0.0) -> float | None:
     """Piecewise range fit (0-100): 100 inside [low, high] peaking near midpoint, decaying outside."""
     if value is None or not np.isfinite(value):
@@ -55,7 +77,8 @@ def evaluate_agronomic_suitability(
     tmin = climate.get("seasonal_tmin_c")
     tmax = climate.get("seasonal_tmax_c")
     temp_min, temp_max = float(crop["temp_min"]), float(crop["temp_max"])
-    temp_score = range_suitability(tmean, temp_min, temp_max)
+    raw_temp_score = range_suitability(tmean, temp_min, temp_max)
+    temp_score = raw_temp_score
     if temp_score is not None:
         if tmin is not None and tmin < temp_min - 5.0:
             temp_score = max(0.0, temp_score - 15.0)
@@ -66,9 +89,16 @@ def evaluate_agronomic_suitability(
                 f"Seasonal temperature ({tmean:.1f}°C) is far outside {crop['crop_name']} bounds ({temp_min:.0f}–{temp_max:.0f}°C)."
             )
 
-    # 2. Rainfall + Irrigation / Water compatibility
+    # 2. Rainfall + Irrigation / Water compatibility (strictly on compatible seasonal window)
     rain_mm = climate.get("seasonal_rainfall_mm")
-    rain_min, rain_max = float(crop["rain_min"]), float(crop["rain_max"])
+    raw_rain_min, raw_rain_max = float(crop["rain_min"]), float(crop["rain_max"])
+    rain_min, rain_max = seasonal_rain_bounds(
+        raw_rain_min,
+        raw_rain_max,
+        season=season,
+        dur_min=float(crop["duration_min"]),
+        dur_max=float(crop["duration_max"]),
+    )
     irr_norm = (irrigation_method or "").strip().lower().replace(" ", "").replace("_", "")
     water_norm = (water_availability or "").strip().lower()
     has_irrigation = irr_norm in IRRIGATED_METHODS
@@ -78,8 +108,9 @@ def evaluate_agronomic_suitability(
     # Irrigated farms can compensate for lower natural rainfall when moderate/high water exists
     irr_buffer_mm = 0.0
     if has_irrigation and not water_low:
-        irr_buffer_mm = max(250.0, 0.55 * rain_min) if water_high else max(150.0, 0.35 * rain_min)
+        irr_buffer_mm = max(120.0, 0.55 * rain_min) if water_high else max(75.0, 0.35 * rain_min)
 
+    raw_rain_score = range_suitability(rain_mm, rain_min, rain_max, soft_margin=0.0)
     rain_score = range_suitability(rain_mm, rain_min, rain_max, soft_margin=irr_buffer_mm)
     water_score = rain_score
     if water_score is not None:
@@ -136,7 +167,11 @@ def evaluate_agronomic_suitability(
         "agronomic_score": agronomic_score,
         "climate_score": climate_score,
         "temperature_score": round(temp_score, 2) if temp_score is not None else None,
+        "raw_temperature_score": round(raw_temp_score, 2) if raw_temp_score is not None else None,
         "rainfall_score": round(rain_score, 2) if rain_score is not None else None,
+        "raw_rainfall_score": round(raw_rain_score, 2) if raw_rain_score is not None else None,
+        "seasonal_rain_min_mm": rain_min,
+        "seasonal_rain_max_mm": rain_max,
         "water_score": round(water_score, 2) if water_score is not None else None,
         "soil_score": soil_res["soil_score"],
         "soil_provenance": soil_res["provenance"],

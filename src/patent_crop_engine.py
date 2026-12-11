@@ -354,12 +354,19 @@ def _predict_prod_index_priors(
         c_meta = catalog_by_id.get(cid, {})
         ranges = c_meta.get("ranges", {})
         hc = hist_crops.get(cid) or {}
-        pct = hc.get("within_crop_percentile")
-        z_lag = ((float(pct) - 50.0) / 30.0) if pct is not None else np.nan
-        n_obs = len(hc.get("years_grown", []))
-        med_area = hc.get("median_area_ha")
+        lag1_z = float(hc["lag1_rel_yield_z"]) if hc.get("lag1_rel_yield_z") is not None else np.nan
+        lag2_z = float(hc["lag2_rel_yield_z"]) if hc.get("lag2_rel_yield_z") is not None else np.nan
+        mean_z = float(hc["mean_rel_yield_z"]) if hc.get("mean_rel_yield_z") is not None else np.nan
+        n_obs = int(hc.get("pos_obs_count", len(hc.get("years_grown", []))))
+        latest_area = hc.get("latest_area_ha")
         tmean = climate.get("seasonal_tmean_c")
         rain_mm = climate.get("seasonal_rainfall_mm")
+        prev_tmean = climate.get("latest_year_annual_tmean_c")
+        prev_rain = climate.get("latest_year_annual_rain_mm")
+        prev_hot = climate.get("latest_year_hot_days")
+        temp_anom = climate.get("temp_anomaly_latest_yr")
+        raw_t_fit = row.get("raw_temperature_score")
+        raw_r_fit = row.get("raw_rainfall_score")
         tmin_b = float((ranges.get("temperature") or {}).get("min", 15.0))
         tmax_b = float((ranges.get("temperature") or {}).get("max", 35.0))
         rmin_b = float((ranges.get("rainfall") or {}).get("min", 300.0))
@@ -368,22 +375,22 @@ def _predict_prod_index_priors(
         pmax_b = float((ranges.get("soil_ph") or {}).get("max", 7.8))
 
         feat_rows.append({
-            "lag1_rel_yield_z": z_lag,
-            "lag2_rel_yield_z": z_lag,
-            "prior_mean_rel_yield_z": z_lag,
+            "lag1_rel_yield_z": lag1_z,
+            "lag2_rel_yield_z": lag2_z,
+            "prior_mean_rel_yield_z": mean_z,
             "prior_obs_count": float(n_obs),
-            "lag1_log_area": float(np.log1p(med_area)) if med_area is not None else np.nan,
-            "prev_yr_tmean_c": float(tmean) if tmean is not None else np.nan,
-            "prev_yr_rain_mm": float(rain_mm) if rain_mm is not None else np.nan,
-            "prev_yr_hot_days": float(climate.get("hot_days_ge_35c")) if climate.get("hot_days_ge_35c") is not None else np.nan,
-            "temp_anomaly_prev_yr": 0.0 if tmean is not None else np.nan,
+            "lag1_log_area": float(np.log1p(latest_area)) if latest_area is not None else np.nan,
+            "prev_yr_tmean_c": float(prev_tmean) if prev_tmean is not None else np.nan,
+            "prev_yr_rain_mm": float(prev_rain) if prev_rain is not None else np.nan,
+            "prev_yr_hot_days": float(prev_hot) if prev_hot is not None else np.nan,
+            "temp_anomaly_prev_yr": float(temp_anom) if temp_anom is not None else np.nan,
             "seas_tmean_prior": float(tmean) if tmean is not None else np.nan,
             "seas_rain_prior": float(rain_mm) if rain_mm is not None else np.nan,
             "rain_cv_10yr": float(climate.get("rainfall_cv")) if climate.get("rainfall_cv") is not None else np.nan,
             "hot_days_10yr": float(climate.get("hot_days_ge_35c")) if climate.get("hot_days_ge_35c") is not None else np.nan,
             "dry_days_10yr": float(climate.get("dry_days")) if climate.get("dry_days") is not None else np.nan,
-            "temp_suitability_fit": float(row["climate_score"]) if row.get("climate_score") is not None else np.nan,
-            "rain_suitability_fit": float(row["water_score"]) if row.get("water_score") is not None else np.nan,
+            "temp_suitability_fit": float(raw_t_fit) if raw_t_fit is not None else np.nan,
+            "rain_suitability_fit": float(raw_r_fit) if raw_r_fit is not None else np.nan,
             "temp_min": tmin_b,
             "temp_max": tmax_b,
             "rain_min": rmin_b,
@@ -857,7 +864,9 @@ def recommend_crops_patent(
         if not (irrigation_method or water_availability):
             unknown_constraints.append("farm_irrigation_unmeasured")
 
-        ml_suit_prob = (item.get("explanation") or {}).get("details", {}).get("suitability_prob")
+        ml_suit_prob = item.get("ml_suitability_prob")
+        if ml_suit_prob is None:
+            ml_suit_prob = (item.get("explanation") or {}).get("details", {}).get("suitability_prob")
         enriched = {
             **item,
             "final_score": final_adie_score,

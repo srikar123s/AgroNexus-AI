@@ -16,6 +16,11 @@ from .data_loader import (
     load_production_history,
 )
 from .preprocessing import norm_key, norm_state, resolve_district_scope
+from .shared_features import (
+    compute_duration_fit,
+    compute_prevalence_maps,
+    compute_seasonal_rain_bounds_vectorized,
+)
 
 SUITABILITY_PARQUET = PROCESSED_DIR / "ml_suitability_dataset.parquet"
 PRODUCTIVITY_PARQUET = PROCESSED_DIR / "ml_productivity_dataset.parquet"
@@ -74,11 +79,17 @@ def _precompute_trailing_climate(clim: pd.DataFrame, target_years: list[int]) ->
 
     c["canon_state"] = [canon_map[(s, d)][0] for s, d in zip(c["state_key"], c["district_key"])]
     c["canon_district"] = [canon_map[(s, d)][1] for s, d in zip(c["state_key"], c["district_key"])]
-    c = c[c["valid_day_fraction"].fillna(0.0) >= 0.70].copy()
+    c = c[c["valid_day_fraction"].fillna(0.0) >= 0.75].copy()
 
     c["monsoon_tmean_c"] = (c["monsoon_tmin_mean_c"] + c["monsoon_tmax_mean_c"]) / 2.0
     c["winter_tmean_c"] = (c["winter_tmin_mean_c"] + c["winter_tmax_mean_c"]) / 2.0
     c["pre_monsoon_tmean_c"] = (c["pre_monsoon_tmin_mean_c"] + c["pre_monsoon_tmax_mean_c"]) / 2.0
+    if "kharif_rainfall_mm_spatial_mean" not in c:
+        c["kharif_rainfall_mm_spatial_mean"] = c["monsoon_rainfall_mm_spatial_mean"]
+    if "rabi_rainfall_mm_spatial_mean" not in c:
+        c["rabi_rainfall_mm_spatial_mean"] = np.nan
+    if "summer_rainfall_mm_spatial_mean" not in c:
+        c["summer_rainfall_mm_spatial_mean"] = np.nan
 
     rows = []
     for yr in target_years:
@@ -91,7 +102,9 @@ def _precompute_trailing_climate(clim: pd.DataFrame, target_years: list[int]) ->
             monsoon_tmean_10yr=("monsoon_tmean_c", "median"),
             winter_tmean_10yr=("winter_tmean_c", "median"),
             pre_monsoon_tmean_10yr=("pre_monsoon_tmean_c", "median"),
-            monsoon_rain_10yr=("monsoon_rainfall_mm_spatial_mean", "median"),
+            monsoon_rain_10yr=("kharif_rainfall_mm_spatial_mean", "median"),
+            rabi_rain_10yr=("rabi_rainfall_mm_spatial_mean", "median"),
+            summer_rain_10yr=("summer_rainfall_mm_spatial_mean", "median"),
             annual_rain_10yr=("annual_rainfall_mm_spatial_mean", "median"),
             annual_rain_sd_10yr=("annual_rainfall_mm_spatial_mean", "std"),
             hot_days_10yr=("hot_days_tmax_ge_35c", "median"),
@@ -186,19 +199,8 @@ def build_feature_datasets() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         d_hist["hist_years_since_last"] = yr - d_hist["hist_last_year"]
         d_hist["hist_freq_ratio"] = d_hist["hist_years_count"] / d_hist["d_survey_yrs"].clip(lower=1)
 
-        # State-season prevalence prior to yr (generalizes to unseen districts)
-        s_tot = prior_10.groupby(["canon_state", "season_key"])[["canon_district", "Crop_Year"]].apply(
-            lambda x: len(x.drop_duplicates())
-        ).rename("state_d_y_pairs").reset_index()
-        s_hist = prior_10.groupby(["canon_state", "season_key", "crop_id"]).size().rename("state_crop_obs").reset_index()
-        s_hist = s_hist.merge(s_tot, on=["canon_state", "season_key"], how="left")
-        s_hist["state_season_prevalence"] = s_hist["state_crop_obs"] / s_hist["state_d_y_pairs"].clip(lower=1)
-
-        # National season prevalence prior to yr
-        n_tot = prior_10[prior_10["season_key"].isin(MAIN_SEASONS)].groupby("season_key")["canon_district"].nunique().rename("nat_districts").reset_index()
-        n_hist = prior_10.groupby(["season_key", "crop_id"])["canon_district"].nunique().rename("nat_crop_districts").reset_index()
-        n_hist = n_hist.merge(n_tot, on="season_key", how="left")
-        n_hist["national_season_prevalence"] = n_hist["nat_crop_districts"] / n_hist["nat_districts"].clip(lower=1)
+        # Shared state-season and national-season prevalence prior to yr
+        state_prev_map, nat_prev_map = compute_prevalence_maps(occ, max_year_exclusive=yr, lookback_years=10)
 
         # Target positives for yr
         pos_yr = occ[occ["Crop_Year"] == yr][["canon_state", "canon_district", "season_key", "crop_id"]].assign(label=1)
@@ -221,25 +223,36 @@ def build_feature_datasets() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         panel["hist_recency_sum"] = panel["hist_recency_sum"].fillna(0.0)
         panel["hist_freq_ratio"] = panel["hist_freq_ratio"].fillna(0.0)
 
-        panel = panel.merge(s_hist[["canon_state", "canon_key" if False else "season_key", "crop_id", "state_season_prevalence"]], on=["canon_state", "season_key", "crop_id"], how="left")
-        panel["state_season_prevalence"] = panel["state_season_prevalence"].fillna(0.0)
-
-        panel = panel.merge(n_hist[["season_key", "crop_id", "national_season_prevalence"]], on=["season_key", "crop_id"], how="left")
-        panel["national_season_prevalence"] = panel["national_season_prevalence"].fillna(0.0)
+        panel["state_season_prevalence"] = [
+            float(state_prev_map.get((s, sk, cid), 0.0))
+            for s, sk, cid in zip(panel["canon_state"], panel["season_key"], panel["crop_id"])
+        ]
+        panel["national_season_prevalence"] = [
+            float(nat_prev_map.get((sk, cid), 0.0))
+            for sk, cid in zip(panel["season_key"], panel["crop_id"])
+        ]
 
         clim_yr = trailing_climate[trailing_climate["Crop_Year"] == yr].drop(columns=["Crop_Year"])
         panel = panel.merge(clim_yr, on=["canon_state", "canon_district"], how="left")
 
-        # Select season-matched climate proxy dynamically
+        # Select genuine season-matched climate dynamically (no annual rainfall proxy for Rabi/Summer)
         panel["seas_tmean_prior"] = np.where(
             panel["season_key"] == "kharif", panel["monsoon_tmean_10yr"],
             np.where(panel["season_key"] == "rabi", panel["winter_tmean_10yr"], panel["pre_monsoon_tmean_10yr"]),
         )
         panel["seas_rain_prior"] = np.where(
-            panel["season_key"] == "kharif", panel["monsoon_rain_10yr"], panel["annual_rain_10yr"]
+            panel["season_key"] == "kharif", panel["monsoon_rain_10yr"],
+            np.where(panel["season_key"] == "rabi", panel["rabi_rain_10yr"], panel["summer_rain_10yr"]),
         )
 
-        # Compute agronomic fits & deviations vectorized
+        # Compute agronomic fits & deviations vectorized using seasonal-compatible rain bounds
+        r_lo_s, r_hi_s = compute_seasonal_rain_bounds_vectorized(
+            panel["rain_min"].to_numpy(dtype=float),
+            panel["rain_max"].to_numpy(dtype=float),
+            panel["season_key"],
+            panel["duration_min"].to_numpy(dtype=float),
+            panel["duration_max"].to_numpy(dtype=float),
+        )
         panel["temp_suitability_fit"] = _vectorized_range_fit(
             panel["seas_tmean_prior"].to_numpy(dtype=float),
             panel["temp_min"].to_numpy(dtype=float),
@@ -247,23 +260,17 @@ def build_feature_datasets() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         )
         panel["rain_suitability_fit"] = _vectorized_range_fit(
             panel["seas_rain_prior"].to_numpy(dtype=float),
-            panel["rain_min"].to_numpy(dtype=float),
-            panel["rain_max"].to_numpy(dtype=float),
+            r_lo_s,
+            r_hi_s,
         )
         panel["temp_center_dev_c"] = panel["seas_tmean_prior"] - (panel["temp_min"] + panel["temp_max"]) / 2.0
-        panel["rain_center_dev_mm"] = panel["seas_rain_prior"] - (panel["rain_min"] + panel["rain_max"]) / 2.0
+        panel["rain_center_dev_mm"] = panel["seas_rain_prior"] - (r_lo_s + r_hi_s) / 2.0
 
-        # Duration fit per season
-        h_lo = panel["season_key"].map(lambda s: SEASON_HORIZONS_DAYS.get(s, (70.0, 175.0))[0]).to_numpy()
-        h_hi = panel["season_key"].map(lambda s: SEASON_HORIZONS_DAYS.get(s, (70.0, 175.0))[1]).to_numpy()
-        d_min = panel["duration_min"].to_numpy(dtype=float)
-        d_max = panel["duration_max"].to_numpy(dtype=float)
-        overlap = np.maximum(0.0, np.minimum(d_max, h_hi) - np.maximum(d_min, h_lo))
-        panel["duration_suitability_fit"] = np.where(
-            d_min > h_hi + 45.0,
-            np.maximum(15.0, 65.0 - 0.35 * (d_min - h_hi)),
-            np.clip(72.0 + 28.0 * np.minimum(1.0, overlap / np.maximum(np.minimum(d_max - d_min, h_hi - h_lo), 1.0)), 55.0, 100.0),
-        )
+        # Duration fit per season (identical to live inference shared_features.compute_duration_fit)
+        panel["duration_suitability_fit"] = [
+            compute_duration_fit(sk, dlo, dhi)
+            for sk, dlo, dhi in zip(panel["season_key"], panel["duration_min"], panel["duration_max"])
+        ]
         panel["is_kharif"] = (panel["season_key"] == "kharif").astype(int)
         panel["is_rabi"] = (panel["season_key"] == "rabi").astype(int)
         panel["is_summer"] = (panel["season_key"] == "summer").astype(int)
@@ -299,7 +306,15 @@ def build_feature_datasets() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         np.where(prod_df["season_key"] == "rabi", prod_df["winter_tmean_10yr"], prod_df["pre_monsoon_tmean_10yr"]),
     )
     prod_df["seas_rain_prior"] = np.where(
-        prod_df["season_key"] == "kharif", prod_df["monsoon_rain_10yr"], prod_df["annual_rain_10yr"]
+        prod_df["season_key"] == "kharif", prod_df["monsoon_rain_10yr"],
+        np.where(prod_df["season_key"] == "rabi", prod_df["rabi_rain_10yr"], prod_df["summer_rain_10yr"]),
+    )
+    p_r_lo, p_r_hi = compute_seasonal_rain_bounds_vectorized(
+        prod_df["rain_min"].to_numpy(dtype=float),
+        prod_df["rain_max"].to_numpy(dtype=float),
+        prod_df["season_key"],
+        prod_df["duration_min"].to_numpy(dtype=float),
+        prod_df["duration_max"].to_numpy(dtype=float),
     )
     prod_df["temp_suitability_fit"] = _vectorized_range_fit(
         prod_df["seas_tmean_prior"].to_numpy(dtype=float),
@@ -308,8 +323,8 @@ def build_feature_datasets() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     )
     prod_df["rain_suitability_fit"] = _vectorized_range_fit(
         prod_df["seas_rain_prior"].to_numpy(dtype=float),
-        prod_df["rain_min"].to_numpy(dtype=float),
-        prod_df["rain_max"].to_numpy(dtype=float),
+        p_r_lo,
+        p_r_hi,
     )
     prod_df["temp_anomaly_prev_yr"] = prod_df["prev_yr_tmean_c"] - (prod_df["monsoon_tmean_10yr"] + prod_df["winter_tmean_10yr"]) / 2.0
     prod_df.to_parquet(PRODUCTIVITY_PARQUET, index=False)

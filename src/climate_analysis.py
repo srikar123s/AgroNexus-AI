@@ -82,12 +82,40 @@ def summarize_district_climate(
         tmax_series = p_valid[f"{period}_tmax_mean_c"]
         tmean_series = (tmin_series + tmax_series) / 2.0
         if period == "monsoon":
-            rain_series = p_valid["monsoon_rainfall_mm_spatial_mean"]
-            rain_scope = "monsoon"
+            if "kharif_rainfall_mm_spatial_mean" in p_valid and p_valid["kharif_rainfall_mm_spatial_mean"].notna().any():
+                r_cov = p_valid["kharif_rain_coverage"].fillna(0.0) >= 0.75 if "kharif_rain_coverage" in p_valid else pd.Series(True, index=p_valid.index)
+                rain_series = p_valid.loc[r_cov, "kharif_rainfall_mm_spatial_mean"]
+                rain_scope = "kharif_jun_sep"
+            else:
+                rain_series = p_valid["monsoon_rainfall_mm_spatial_mean"]
+                rain_scope = "monsoon"
+        elif period == "winter":
+            if "rabi_rainfall_mm_spatial_mean" in p_valid and p_valid["rabi_rainfall_mm_spatial_mean"].notna().any():
+                r_cov = p_valid["rabi_rain_coverage"].fillna(0.0) >= 0.75 if "rabi_rain_coverage" in p_valid else pd.Series(True, index=p_valid.index)
+                rain_series = p_valid.loc[r_cov, "rabi_rainfall_mm_spatial_mean"]
+                rain_scope = "rabi_oct_mar" if rain_series.notna().any() else "missing_seasonal"
+            else:
+                rain_series = pd.Series(dtype=float)
+                rain_scope = "missing_seasonal"
+        elif period == "pre_monsoon":
+            if "summer_rainfall_mm_spatial_mean" in p_valid and p_valid["summer_rainfall_mm_spatial_mean"].notna().any():
+                r_cov = p_valid["summer_rain_coverage"].fillna(0.0) >= 0.75 if "summer_rain_coverage" in p_valid else pd.Series(True, index=p_valid.index)
+                rain_series = p_valid.loc[r_cov, "summer_rainfall_mm_spatial_mean"]
+                rain_scope = "summer_mar_may" if rain_series.notna().any() else "missing_seasonal"
+            else:
+                rain_series = pd.Series(dtype=float)
+                rain_scope = "missing_seasonal"
+        elif period == "post_monsoon":
+            if "post_monsoon_rainfall_mm_spatial_mean" in p_valid and p_valid["post_monsoon_rainfall_mm_spatial_mean"].notna().any():
+                r_cov = p_valid["post_monsoon_rain_coverage"].fillna(0.0) >= 0.75 if "post_monsoon_rain_coverage" in p_valid else pd.Series(True, index=p_valid.index)
+                rain_series = p_valid.loc[r_cov, "post_monsoon_rainfall_mm_spatial_mean"]
+                rain_scope = "post_monsoon_oct_dec" if rain_series.notna().any() else "missing_seasonal"
+            else:
+                rain_series = pd.Series(dtype=float)
+                rain_scope = "missing_seasonal"
         else:
-            # Weighted climate snapshot provides monsoon and annual rainfall totals
-            rain_series = valid["annual_rainfall_mm_spatial_mean"]
-            rain_scope = "annual_proxy"
+            rain_series = pd.Series(dtype=float)
+            rain_scope = "missing_seasonal"
 
     tmean_med = float(tmean_series.median()) if tmean_series.notna().any() else None
     tmin_med = float(tmin_series.median()) if tmin_series.notna().any() else None
@@ -98,6 +126,18 @@ def summarize_district_climate(
     rain_std = float(valid["annual_rainfall_mm_spatial_mean"].std()) if valid["annual_rainfall_mm_spatial_mean"].notna().sum() >= 2 else 0.0
     rain_cv = round(rain_std / rain_ann_med, 3) if (rain_ann_med and rain_ann_med > 0) else None
     temp_sd = round(float(tmean_series.std()), 2) if tmean_series.notna().sum() >= 2 else None
+
+    latest_row = valid.iloc[-1]
+    latest_tmean = float(latest_row["annual_tmean_est_c"]) if pd.notna(latest_row.get("annual_tmean_est_c")) else None
+    latest_rain = float(latest_row["annual_rainfall_mm_spatial_mean"]) if pd.notna(latest_row.get("annual_rainfall_mm_spatial_mean")) else None
+    latest_hot = float(latest_row["hot_days_tmax_ge_35c"]) if pd.notna(latest_row.get("hot_days_tmax_ge_35c")) else None
+    mon_t_10 = float(((valid["monsoon_tmin_mean_c"] + valid["monsoon_tmax_mean_c"]) / 2.0).median()) if valid["monsoon_tmin_mean_c"].notna().any() else None
+    win_t_10 = float(((valid["winter_tmin_mean_c"] + valid["winter_tmax_mean_c"]) / 2.0).median()) if valid["winter_tmin_mean_c"].notna().any() else None
+    temp_anom_latest = (
+        round(latest_tmean - (mon_t_10 + win_t_10) / 2.0, 3)
+        if (latest_tmean is not None and mon_t_10 is not None and win_t_10 is not None)
+        else None
+    )
 
     temp_trend_decade = None
     if len(sub) >= 8 and sub["annual_tmean_est_c"].notna().sum() >= 8:
@@ -129,5 +169,9 @@ def summarize_district_climate(
         "dry_days": round(float(valid["dry_days_spatial_mean"].median()), 1) if valid["dry_days_spatial_mean"].notna().any() else None,
         "heavy_rain_days": round(float(valid["heavy_rainfall_days_spatial_mean"].median()), 1) if valid["heavy_rainfall_days_spatial_mean"].notna().any() else None,
         "temp_trend_c_per_decade": temp_trend_decade,
+        "latest_year_annual_tmean_c": round(latest_tmean, 2) if latest_tmean is not None else None,
+        "latest_year_annual_rain_mm": round(latest_rain, 1) if latest_rain is not None else None,
+        "latest_year_hot_days": round(latest_hot, 1) if latest_hot is not None else None,
+        "temp_anomaly_latest_yr": temp_anom_latest,
         "match_status": scope["match_status"],
     }

@@ -10,42 +10,36 @@ import pandas as pd
 
 from .climate_analysis import summarize_district_climate
 from .confidence import assess_evidence_confidence
-from .crop_suitability import evaluate_agronomic_suitability
+from .crop_suitability import evaluate_agronomic_suitability, seasonal_rain_bounds
 from .data_loader import MODELS_DIR, load_crop_catalog, load_production_history
 from .explainability import build_crop_explanation
 from .historical_analysis import summarize_district_crop_history
 from .model_training import COLDSTART_NUMERIC_FEATURES, FULL_NUMERIC_FEATURES, CATEGORICAL_FEATURES
 from .preprocessing import india_season_for_date, norm_season, resolve_district_scope
+from .shared_features import (
+    build_raw_ml_range_fits,
+    canonical_state_district,
+    compute_duration_fit,
+    compute_prevalence_maps,
+)
 from .soil_analysis import analyze_district_shc, analyze_farmer_soil_test
 
 
-@lru_cache(maxsize=1)
-def _state_and_national_prevalence() -> tuple[dict[tuple[str, str, str], float], dict[tuple[str, str], float]]:
-    """Precompute strictly historical (<=2015) state-season and national-season crop prevalence."""
+@lru_cache(maxsize=8)
+def _state_and_national_prevalence(max_year_exclusive: int = 2016) -> tuple[dict[tuple[str, str, str], float], dict[tuple[str, str], float]]:
+    """Precompute shared 10-year trailing deduplicated state-season and national-season prevalence."""
     hist = load_production_history()
-    sub = hist[(hist["Crop_Year"] >= 2005) & hist["crop_id"].notna()]
+    sub = hist[(hist["Crop_Year"] < max_year_exclusive) & hist["crop_id"].notna()].copy()
     if sub.empty:
         return {}, {}
-
-    s_tot = (
-        sub.drop_duplicates(["state_key", "season_key", "district_key", "Crop_Year"])
-        .groupby(["state_key", "season_key"])
-        .size()
-        .to_dict()
-    )
-    s_obs = sub.groupby(["state_key", "season_key", "crop_id"]).size().to_dict()
-    state_prev = {
-        k: round(v / max(1, s_tot.get((k[0], k[1]), 1)), 4)
-        for k, v in s_obs.items()
+    pairs = sub[["State_Name", "District_Name"]].drop_duplicates()
+    cmap = {
+        (r.State_Name, r.District_Name): canonical_state_district(r.State_Name, r.District_Name)[:2]
+        for r in pairs.itertuples(index=False)
     }
-
-    n_tot = sub.groupby("season_key")["district_key"].nunique().to_dict()
-    n_obs = sub.groupby(["season_key", "crop_id"])["district_key"].nunique().to_dict()
-    nat_prev = {
-        k: round(v / max(1, n_tot.get(k[0], 1)), 4)
-        for k, v in n_obs.items()
-    }
-    return state_prev, nat_prev
+    sub["canon_state"] = [cmap[(s, d)][0] for s, d in zip(sub["State_Name"], sub["District_Name"])]
+    sub["canon_district"] = [cmap[(s, d)][1] for s, d in zip(sub["State_Name"], sub["District_Name"])]
+    return compute_prevalence_maps(sub, max_year_exclusive=max_year_exclusive, lookback_years=10)
 
 
 class HybridCropRecommender:
@@ -154,7 +148,9 @@ class HybridCropRecommender:
         if history.get("status") == "withheld_by_erp_policy":
             state_prev, nat_prev = {}, {}
         else:
-            state_prev, nat_prev = _state_and_national_prevalence()
+            prev_cutoff = int(as_of_year) if as_of_year is not None else 2016
+            state_prev, nat_prev = _state_and_national_prevalence(prev_cutoff)
+        canon_s, _, _ = canonical_state_district(state_clean, district_clean)
 
         # Prepare batch feature rows for ML scoring across all canonical crops
         ml_rows = []
@@ -186,15 +182,19 @@ class HybridCropRecommender:
 
             hc = hist_crops.get(c["crop_id"], {})
             yrs = hc.get("years_grown", [])
-            ref_latest_yr = (as_of_year - 1) if as_of_year is not None else 2015
-            recent_start = max(2000, ref_latest_yr - 10)
-            recent_yrs = [y for y in yrs if y >= recent_start]
+            arch_latest = history.get("latest_year")
+            ref_latest_yr = (as_of_year - 1) if as_of_year is not None else (int(arch_latest) if arch_latest is not None else 2015)
+            recent_start = ref_latest_yr - 9
+            recent_yrs = [y for y in yrs if recent_start <= y <= ref_latest_yr]
             recency_sum = sum(1.0 / (1.0 + max(0, ref_latest_yr - y) / 10.0) for y in recent_yrs)
-            survey_tot = max(len([y for y in history.get("years_covered", []) if y >= recent_start]), 1)
-            med_pct = hc.get("within_crop_percentile")
-            med_rel_z = ((med_pct - 50.0) / 30.0) if med_pct is not None else np.nan
+            survey_tot = max(len([y for y in history.get("years_covered", []) if recent_start <= y <= ref_latest_yr]), 1)
+            med_rel_z = float(hc["med_rel_yield_z"]) if hc.get("med_rel_yield_z") is not None else np.nan
             tmean = climate.get("seasonal_tmean_c")
             rain_mm = climate.get("seasonal_rainfall_mm")
+            raw_t_fit, raw_r_fit = build_raw_ml_range_fits(tmean, rain_mm, c_dict, chosen_season)
+            r_lo_s, r_hi_s = seasonal_rain_bounds(
+                c_dict["rain_min"], c_dict["rain_max"], chosen_season, c_dict["duration_min"], c_dict["duration_max"]
+            )
 
             ml_rows.append({
                 "hist_years_count": float(len(recent_yrs)),
@@ -202,8 +202,8 @@ class HybridCropRecommender:
                 "hist_recency_sum": float(recency_sum),
                 "hist_freq_ratio": float(len(recent_yrs) / survey_tot) if has_history else 0.0,
                 "hist_med_rel_yield": med_rel_z,
-                "hist_mean_area_log": float(np.log1p(hc["median_area_ha"])) if hc.get("median_area_ha") else np.nan,
-                "state_season_prevalence": float(state_prev.get((scope["state_key"], s_key, c["crop_id"]), 0.0)),
+                "hist_mean_area_log": float(np.log1p(hc["median_area_ha"])) if hc.get("median_area_ha") is not None else np.nan,
+                "state_season_prevalence": float(state_prev.get((canon_s, s_key, c["crop_id"]), 0.0)),
                 "national_season_prevalence": float(nat_prev.get((s_key, c["crop_id"]), 0.0)),
                 "seas_tmean_prior": float(tmean) if tmean is not None else np.nan,
                 "seas_rain_prior": float(rain_mm) if rain_mm is not None else np.nan,
@@ -212,11 +212,11 @@ class HybridCropRecommender:
                 "cold_nights_10yr": float(climate["cold_nights_lt_10c"]) if climate.get("cold_nights_lt_10c") is not None else np.nan,
                 "dry_days_10yr": float(climate["dry_days"]) if climate.get("dry_days") is not None else np.nan,
                 "heavy_rain_days_10yr": float(climate["heavy_rain_days"]) if climate.get("heavy_rain_days") is not None else np.nan,
-                "temp_suitability_fit": float(agro["temperature_score"]) if agro.get("temperature_score") is not None else np.nan,
-                "rain_suitability_fit": float(agro["rainfall_score"]) if agro.get("rainfall_score") is not None else np.nan,
+                "temp_suitability_fit": float(raw_t_fit) if raw_t_fit is not None else np.nan,
+                "rain_suitability_fit": float(raw_r_fit) if raw_r_fit is not None else np.nan,
                 "temp_center_dev_c": (float(tmean) - (c_dict["temp_min"] + c_dict["temp_max"]) / 2.0) if tmean is not None else np.nan,
-                "rain_center_dev_mm": (float(rain_mm) - (c_dict["rain_min"] + c_dict["rain_max"]) / 2.0) if rain_mm is not None else np.nan,
-                "duration_suitability_fit": float(agro["duration_score"]),
+                "rain_center_dev_mm": (float(rain_mm) - (r_lo_s + r_hi_s) / 2.0) if rain_mm is not None else np.nan,
+                "duration_suitability_fit": compute_duration_fit(chosen_season, c_dict["duration_min"], c_dict["duration_max"]),
                 "crop_ph_mid": (c_dict["ph_min"] + c_dict["ph_max"]) / 2.0,
                 "crop_duration_mid": (c_dict["duration_min"] + c_dict["duration_max"]) / 2.0,
                 "is_kharif": 1 if s_key == "kharif" else 0,
@@ -325,7 +325,10 @@ class HybridCropRecommender:
                 "soil_provenance": agro["soil_provenance"],
                 "water_score": agro["water_score"],
                 "duration_score": agro["duration_score"],
+                "ml_suitability_prob": round(ml_p, 6) if ml_p is not None else None,
                 "ml_suitability_score": round(ml_p * 100.0, 2) if ml_p is not None else None,
+                "raw_temperature_score": agro.get("raw_temperature_score"),
+                "raw_rainfall_score": agro.get("raw_rainfall_score"),
                 "historical_frequency_score": hc["frequency_score"] if hc else None,
                 "historical_years": hc["years_grown"] if hc else [],
                 "historical_median_yield_ratio": hc["median_yield_ratio"] if hc else None,

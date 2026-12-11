@@ -9,6 +9,7 @@ import pandas as pd
 
 from .data_loader import load_production_history
 from .preprocessing import norm_season, resolve_district_scope
+from .shared_features import compute_rel_yield_log_z
 
 
 def _linear_pct_trend(years: np.ndarray, values: np.ndarray) -> float | None:
@@ -114,26 +115,60 @@ def summarize_district_crop_history(
             arr = ref_quantiles[cid_str]
             pct_within_crop = round(float(np.searchsorted(arr, med_ratio, side="right") / len(arr) * 100.0), 1)
 
+        z_vals = [z for z in (compute_rel_yield_log_z(float(r), cid_str) for r in yr_agg["ratio"]) if z is not None]
+        z_recent = [
+            z for y, r in zip(yr_agg["Crop_Year"], yr_agg["ratio"])
+            if int(y) in recent_set
+            for z in [compute_rel_yield_log_z(float(r), cid_str)]
+            if z is not None
+        ]
+        med_rel_yield_z = round(float(np.median(z_recent)), 4) if z_recent else (round(float(np.median(z_vals)), 4) if z_vals else None)
+        mean_rel_yield_z = round(float(np.mean(z_vals)), 4) if z_vals else None
+        lag1_rel_yield_z = round(float(z_vals[-1]), 4) if len(z_vals) >= 1 else None
+        lag2_rel_yield_z = round(float(z_vals[-2]), 4) if len(z_vals) >= 2 else None
+        latest_area_ha = round(float(yr_agg["area"].iloc[-1]), 2) if not yr_agg.empty else None
+
         crops[cid_str] = {
             "years_grown": yrs_all,
             "recent_years_count": len(yrs_recent),
             "observation_count": int(len(grp)),
+            "pos_obs_count": int(len(pos)),
             "last_grown_year": max(yrs_all),
+            "actual_years_since_last": max(0, max_year_exclusive - 1 - max(yrs_all)),
             "frequency_score": freq_score,
             "support_weight": support_weight,
             "median_yield_ratio": round(med_ratio, 3) if med_ratio is not None else None,
             "yield_cv": yield_cv,
             "yield_trend_pct_per_yr": y_trend,
             "median_area_ha": round(area_med, 1) if area_med is not None else None,
+            "latest_area_ha": latest_area_ha,
             "area_trend_pct_per_yr": a_trend,
             "within_crop_percentile": pct_within_crop,
+            "med_rel_yield_z": med_rel_yield_z,
+            "mean_rel_yield_z": mean_rel_yield_z,
+            "lag1_rel_yield_z": lag1_rel_yield_z,
+            "lag2_rel_yield_z": lag2_rel_yield_z,
         }
+
+    arch_min = int(min(all_years))
+    arch_max = int(max(all_years))
+    ref_yr = max_year_exclusive - 1
+    yrs_since_arch = max(0, ref_yr - arch_max)
+    freshness_status = (
+        "stale_historical_archive_pre_2016"
+        if (arch_max <= 2015 and ref_yr > 2015)
+        else "historical_archive"
+    )
 
     return {
         "status": "available",
         "total_rows": int(len(sub)),
         "years_covered": all_years,
-        "latest_year": max(all_years),
+        "earliest_year": arch_min,
+        "latest_year": arch_max,
+        "archive_coverage_period": f"{arch_min}-{arch_max}",
+        "actual_years_since_archive": yrs_since_arch,
+        "freshness_status": freshness_status,
         "match_status": scope["match_status"],
         "crops": crops,
     }

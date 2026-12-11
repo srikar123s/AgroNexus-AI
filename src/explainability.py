@@ -66,11 +66,22 @@ def build_crop_explanation(
     # C. Climate explanation
     tmean = climate.get("seasonal_tmean_c")
     rain = climate.get("seasonal_rainfall_mm")
+    rain_scope = climate.get("rain_scope")
+    scope_labels = {
+        "kharif_jun_sep": "Kharif seasonal rainfall (Jun-Sep)",
+        "monsoon": "monsoon seasonal rainfall",
+        "rabi_oct_mar": "Rabi cross-year seasonal rainfall (Oct-Mar)",
+        "summer_mar_may": "Summer/Zaid seasonal rainfall (Mar-May)",
+        "post_monsoon_oct_dec": "Post-monsoon seasonal rainfall (Oct-Dec)",
+        "annual": "annual rainfall",
+    }
     if tmean is not None and rain is not None:
-        rain_label = "monsoon seasonal rainfall" if climate.get("rain_scope") == "monsoon" else "annual rainfall proxy"
+        rain_label = scope_labels.get(rain_scope, "seasonal rainfall")
+        s_rmin = agronomic.get("seasonal_rain_min_mm", crop["rain_min"])
+        s_rmax = agronomic.get("seasonal_rain_max_mm", crop["rain_max"])
         climate_text = (
             f"{season} district median temperature {tmean:.1f}°C (catalog {crop['temp_min']:.0f}–{crop['temp_max']:.0f}°C) "
-            f"and {rain_label} {rain:.0f} mm (catalog {crop['rain_min']:.0f}–{crop['rain_max']:.0f} mm)."
+            f"and {rain_label} {rain:.0f} mm (window-scaled catalog {s_rmin:.0f}–{s_rmax:.0f} mm)."
         )
         if (agronomic.get("temperature_score") or 0) >= 85:
             strengths.append(f"{season} temperature ({tmean:.1f}°C) matches {name} requirements.")
@@ -80,6 +91,12 @@ def build_crop_explanation(
             risks.append(f"High inter-annual rainfall variability (CV {climate['rainfall_cv']:.2f}).")
         if (climate.get("dry_days") or 0) >= 240:
             risks.append(f"High annual dry-day frequency ({climate['dry_days']:.0f} days/yr median).")
+    elif tmean is not None and rain is None:
+        climate_text = (
+            f"{season} district median temperature {tmean:.1f}°C (catalog {crop['temp_min']:.0f}–{crop['temp_max']:.0f}°C), "
+            f"but seasonal rainfall data is unavailable ({rain_scope or 'missing_seasonal'})."
+        )
+        limitations.append(f"{season} seasonal rainfall observations are missing for this district.")
     else:
         climate_text = (
             f"District historical climate data is unavailable; {name} catalog requires "
@@ -108,7 +125,7 @@ def build_crop_explanation(
                 strengths.append(f"Positive district productivity trend ({y_trend:+.1f}%/yr) across {len(yrs)} years.")
             elif y_trend <= -2.0:
                 risks.append(f"Declining historical yield ratio trend ({y_trend:+.1f}%/yr).")
-        strengths.append(f"Established local track record ({len(yrs)} {season} seasons recorded).")
+        strengths.append(f"Established local track record ({len(yrs)} {season} seasons recorded through {max(yrs)}).")
     else:
         hist_text = f"No historical {season} cultivation records found for {name} in this district archive (1997–2015)."
         limitations.append(f"No prior district {season} archive observations for {name}.")
