@@ -809,7 +809,10 @@ def create_advice(
     weather_cached = False
     if weather_needed:
         if lat is not None and lon is not None:
-            w_res = get_weather(lat, lon)
+            try:
+                w_res = get_weather(lat, lon, db=db)
+            except TypeError:
+                w_res = get_weather(lat, lon)
             if w_res.get("provider_status") in {"live", "cached"}:
                 weather_data = w_res
                 weather_cached = w_res.get("provider_status") == "cached"

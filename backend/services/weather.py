@@ -200,14 +200,17 @@ def validate_weather(payload, latitude, longitude, now, provider="Open-Meteo"):
     }
 
 
-def get_weather(latitude, longitude):
+def get_weather(latitude, longitude, db=None):
     latitude, longitude = _coordinates({"latitude": latitude, "longitude": longitude})
     now = datetime.now(timezone.utc)
     provider_url = WEATHER_PROVIDER_URL or "https://api.open-meteo.com/v1/forecast"
     provider = "Configured provider" if WEATHER_PROVIDER_URL else "Open-Meteo"
     cache_key = json.dumps(["weather-v2", provider_url.split("?")[0], latitude, longitude])
-    with closing(connect()) as db:
+    if db is not None:
         cached = db.execute("SELECT payload, fetched_at FROM weather_cache WHERE cache_key = ?", (cache_key,)).fetchone()
+    else:
+        with closing(connect()) as conn:
+            cached = conn.execute("SELECT payload, fetched_at FROM weather_cache WHERE cache_key = ?", (cache_key,)).fetchone()
     snapshot, age = None, None
     if cached:
         try:
@@ -239,9 +242,13 @@ def get_weather(latitude, longitude):
             if attempt == 0:
                 time.sleep(.1)
             continue
-        with closing(connect()) as db, db:
+        if db is not None:
             db.execute("INSERT OR REPLACE INTO weather_cache(cache_key, payload, fetched_at) VALUES (?, ?, ?)",
                        (cache_key, json.dumps(result, allow_nan=False), now.timestamp()))
+        else:
+            with closing(connect()) as conn, conn:
+                conn.execute("INSERT OR REPLACE INTO weather_cache(cache_key, payload, fetched_at) VALUES (?, ?, ?)",
+                             (cache_key, json.dumps(result, allow_nan=False), now.timestamp()))
         LOGGER.info("weather_provider_status=live provider=%s", provider)
         return {**result, "provider_status": "live", "stale": False, "age_seconds": 0}
 

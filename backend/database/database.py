@@ -26,8 +26,12 @@ CROP_PATENT_MIGRATION = DATABASE_DIR / "migrations" / "006_crop_patent_lifecycle
 
 def connect(database_path: str | Path | None = None) -> sqlite3.Connection:
     """Return a SQLite connection configured for referential integrity."""
-    connection = sqlite3.connect(database_path if database_path is not None else sqlite_path())
+    target = database_path if database_path is not None else sqlite_path()
+    connection = sqlite3.connect(target, timeout=30.0)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout = 5000")
+    if str(target) != ":memory:":
+        connection.execute("PRAGMA journal_mode = WAL")
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
 

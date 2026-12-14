@@ -1,0 +1,224 @@
+{
+  "registry_version": "3D.1.0",
+  "v2_research_models": [
+    {
+      "model_name": "suitability_full_model_v2",
+      "phase": "3A",
+      "algorithm": "ExtraTreesClassifier",
+      "hyperparameters": {
+        "class_weight": null,
+        "max_depth": 22,
+        "min_samples_leaf": 3,
+        "n_estimators": 100,
+        "random_state": 42
+      },
+      "n_input_features": 39,
+      "train_sample_count": 302221,
+      "splits": {
+        "train": "2007-2018",
+        "val": "2019-2020",
+        "holdout": "2021-2022"
+      },
+      "target_definition": "Historical district-crop-season cultivation occurrence (binary)",
+      "holdout_metrics": {
+        "roc_auc": 0.9922,
+        "pr_auc": 0.9631,
+        "ndcg_at_5": 0.9737
+      },
+      "model_size_bytes": 55317020,
+      "sha256": "1ea294802c7a4fe7c9aedd37a5e7f2d1c4def1afe2b94bed2fbfbd9db61dd724",
+      "sample_inference_ms": null,
+      "supported_crops": 72,
+      "known_limitations": [
+        "Historical cultivation occurrence, not biological suitability; excludes peasvegetable/pumpkin"
+      ]
+    },
+    {
+      "model_name": "suitability_coldstart_model_v2",
+      "phase": "3A",
+      "algorithm": "ExtraTreesClassifier",
+      "hyperparameters": {
+        "class_weight": null,
+        "max_depth": 22,
+        "min_samples_leaf": 3,
+        "n_estimators": 100,
+        "random_state": 42
+      },
+      "n_input_features": 31,
+      "train_sample_count": 302221,
+      "splits": {
+        "train": "2007-2018",
+        "val": "2019-2020",
+        "holdout": "2021-2022"
+      },
+      "target_definition": "Historical cultivation occurrence without district history (binary)",
+      "holdout_metrics": {
+        "roc_auc": 0.9844,
+        "pr_auc": 0.9134,
+        "ndcg_at_5": 0.9464,
+        "unseen_pr_auc": 0.9402
+      },
+      "model_size_bytes": 58947698,
+      "sha256": "ff8f8fb3798e15d8a5739bb62a827d2b0b921e64d53996a85b7e3fa09f93f819",
+      "sample_inference_ms": null,
+      "supported_crops": 72,
+      "known_limitations": [
+        "Excludes district history; unseen district sample size n=489 val / n=783 holdout"
+      ]
+    },
+    {
+      "model_name": "productivity_model_v2",
+      "phase": "3B",
+      "algorithm": "ExtraTreesRegressor",
+      "hyperparameters": {
+        "max_depth": 22,
+        "min_samples_leaf": 3,
+        "n_estimators": 100,
+        "random_state": 42
+      },
+      "n_input_features": 48,
+      "train_sample_count": 119291,
+      "splits": {
+        "train": "2007-2018",
+        "val": "2019-2020",
+        "holdout": "2021-2022"
+      },
+      "target_definition": "relative_yield_z = clip((log1p(yield) - mean_log_v1)/std_log_v1, -4, 4)",
+      "holdout_metrics": {
+        "mae_z": 0.4046,
+        "rmse_z": 0.6292,
+        "r2": 0.6546,
+        "conformal_90_cov": 0.9201
+      },
+      "model_size_bytes": 104122379,
+      "sha256": "1f1ce8b7c5b508f1dc1940cbdc3893fd3bb40493389d1a91ecd890694a3430ce",
+      "sample_inference_ms": null,
+      "supported_crops": 51,
+      "known_limitations": [
+        "Requires outcome_normalization_v1.json (60 v1 crops; 51 seasonal in 2007-2022)"
+      ]
+    },
+    {
+      "model_name": "productivity_coldstart_model_v2",
+      "phase": "3B",
+      "algorithm": "ExtraTreesRegressor",
+      "hyperparameters": {
+        "max_depth": 22,
+        "min_samples_leaf": 3,
+        "n_estimators": 100,
+        "random_state": 42
+      },
+      "n_input_features": 35,
+      "train_sample_count": 119291,
+      "splits": {
+        "train": "2007-2018",
+        "val": "2019-2020",
+        "holdout": "2021-2022"
+      },
+      "target_definition": "relative_yield_z without district history",
+      "holdout_metrics": {
+        "mae_z": 0.5368,
+        "r2": 0.496,
+        "unseen_mae_z": 0.4867,
+        "conformal_90_cov_no_hist": 0.7698
+      },
+      "model_size_bytes": 91794373,
+      "sha256": "61f988b4bbef78669d2a6413fca08803cc4c54a953c8ccc3e0cd9ca5e3a7b97b",
+      "sample_inference_ms": null,
+      "supported_crops": 51,
+      "known_limitations": [
+        "Global conformal quantile under-covered no_hist slice at 76.98% vs 90% nominal"
+      ]
+    },
+    {
+      "model_name": "physical_yield_model_v2",
+      "phase": "3C",
+      "algorithm": "ExtraTreesRegressor",
+      "hyperparameters": {
+        "max_depth": 22,
+        "min_samples_leaf": 2,
+        "n_estimators": 80,
+        "random_state": 42
+      },
+      "n_input_features": 52,
+      "train_sample_count": 142050,
+      "splits": {
+        "train": "2007-2018",
+        "val": "2019-2020",
+        "holdout": "2021-2022"
+      },
+      "target_definition": "log1p(production_original / area_ha) preserving Tonnes/Bales/Nuts",
+      "holdout_metrics": {
+        "log1p_mae": 0.1351,
+        "log1p_r2": 0.9339,
+        "tonnes_wape": 0.1954,
+        "tonnes_r2": 0.836,
+        "bales_r2": 0.7809,
+        "nuts_r2": 0.342,
+        "conformal_90_cov": 0.9116
+      },
+      "model_size_bytes": 92305550,
+      "sha256": "1eb5f9f1a30b58a252544d6f2bd363fc8619e3dd872e359b094c61713ef07edb",
+      "sample_inference_ms": 2622.87,
+      "supported_crops": 56,
+      "known_limitations": [
+        "18 crops unsupported in 2007-2022 (2 zero-record, 16 pre-2007-only); coconut R2=0.3420; Bales conformal cov=81.84%"
+      ]
+    },
+    {
+      "model_name": "physical_yield_coldstart_model_v2",
+      "phase": "3C",
+      "algorithm": "ExtraTreesRegressor",
+      "hyperparameters": {
+        "max_depth": 22,
+        "min_samples_leaf": 2,
+        "n_estimators": 80,
+        "random_state": 42
+      },
+      "n_input_features": 37,
+      "train_sample_count": 142050,
+      "splits": {
+        "train": "2007-2018",
+        "val": "2019-2020",
+        "holdout": "2021-2022"
+      },
+      "target_definition": "log1p(production_original / area_ha) without district history",
+      "holdout_metrics": {
+        "log1p_mae": 0.171,
+        "tonnes_r2": 0.8112,
+        "unseen_tonnes_r2": 0.9425,
+        "conformal_90_cov_hist_withheld": 0.8949,
+        "conformal_90_cov_unseen": 0.9566
+      },
+      "model_size_bytes": 114121153,
+      "sha256": "6ce6b7832b6d6d3dd24f299784fd1984d15b085e8d32847bffa37baf8f64bf87",
+      "sample_inference_ms": 79.89,
+      "supported_crops": 56,
+      "known_limitations": [
+        "Negative R2 on coconut (-0.4227) when district history is withheld"
+      ]
+    }
+  ],
+  "preserved_phase1_artifacts": {
+    "models/crop_recommender/suitability_full_model.joblib": {
+      "size_bytes": 8891378,
+      "sha256": "4af47e1e3d900ccc77c4e0c63630fe4e95d4f36d5796bf3eab62a1b92a5e5fec"
+    },
+    "models/crop_recommender/suitability_coldstart_model.joblib": {
+      "size_bytes": 552081,
+      "sha256": "ecae02d10bb3585cb8460f9ecbbbc9ef958744df5cf543dc4a4bc22c2b074b3a"
+    },
+    "models/crop_recommender/productivity_model.joblib": {
+      "size_bytes": 3120522,
+      "sha256": "b9718261cb6da2bc0071fa7d25366e737e50c36881096d48b8ad576174137503"
+    },
+    "models/crop_recommender/outcome_normalization_v1.json": {
+      "size_bytes": 27251,
+      "sha256": "16594dad4a444e6064dc5d505869ccad2ad35fb2ecd997fc446f863756550ac3"
+    }
+  },
+  "parity_check": {
+    "wheat_2018_yield_per_ha": 5.142,
+    "wheat_2022_yield_per_ha": 4.6827
+  }
+}
