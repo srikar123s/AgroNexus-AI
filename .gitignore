@@ -51,15 +51,24 @@ lerna-debug.log*
 *.parquet
 /*.csv
 /UNIFIED_DATASET_MANIFEST.json
+/CONSOLIDATED_ML_MODEL_REGISTRY.json
 /backend/crop_recommendation/data/agronexus_village_soil_level_aggregates_v4.csv
 /backend/crop_recommendation/weather_cache/
 
 # Generated reports, audits, plans and tests stay local.
-/reports/*
+/reports/
 /tests/
 /*.md
 !/README.md
-!/README-PATENT-BACKEND.md
+!/backend/README-PATENT-BACKEND.md
+*.zip
+
+# Temporary phase and evidence-expansion pipeline scripts stay local.
+/scripts/e1_*.py
+/scripts/e3*.py
+/scripts/e4*.py
+/scripts/phase*.py
+/scripts/organize_reports.py
 
 # Model artifacts require provenance and a distribution decision.
 /models/*

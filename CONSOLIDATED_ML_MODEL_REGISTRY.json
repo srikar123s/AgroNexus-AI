@@ -1,5 +1,5 @@
 {
-  "registry_version": "3D.1.0",
+  "registry_version": "4C.1.0",
   "v2_research_models": [
     {
       "model_name": "suitability_full_model_v2",
@@ -196,6 +196,60 @@
       "supported_crops": 56,
       "known_limitations": [
         "Negative R2 on coconut (-0.4227) when district history is withheld"
+      ]
+    },
+    {
+      "model_name": "market_price_model_v2",
+      "phase": "4B",
+      "algorithm": "ExtraTreesRegressor",
+      "hyperparameters": {
+        "n_estimators": 40,
+        "max_depth": 18,
+        "min_samples_leaf": 5,
+        "random_state": 42
+      },
+      "n_input_features": 28,
+      "train_sample_count": 350000,
+      "splits": {
+        "train": "2017-2022",
+        "val": "2023",
+        "calib": "2024",
+        "holdout": "2025",
+        "eval_2026_partial": "2026-01..2026-04"
+      },
+      "target_definition": "log1p(target_price_inr_qtl)",
+      "supported_horizons_months": [
+        1,
+        2,
+        3,
+        4,
+        6,
+        9,
+        12
+      ],
+      "geographic_resolution": "district -> state -> unavailable",
+      "holdout_metrics": {
+        "model": "holdout_2025_et_log1p",
+        "n_rows": 549070,
+        "mae_inr_qtl": 938.84,
+        "medae_inr_qtl": 437.69,
+        "rmse_inr_qtl": 2426.0,
+        "wape": 0.223,
+        "smape": 0.2219,
+        "mase_vs_snaive": 0.7975,
+        "bias_inr_qtl": 3.49,
+        "directional_acc": 0.6553,
+        "wape_1m": 0.1564,
+        "wape_3m": 0.2153,
+        "wape_6m": 0.2527,
+        "wape_12m": 0.2559,
+        "wape_p4_20": 0.1339
+      },
+      "model_size_bytes": 35273453,
+      "sha256": "526315774a8ed74a69391ebfd9dfd30149d4f871507919dd92a3cd7035922f9c",
+      "supported_crops": 68,
+      "known_limitations": [
+        "Wholesale mandi unweighted monthly median; arrival quantities unavailable; 6 ambiguous crops excluded; archive ends 2026-04-21"
       ]
     }
   ],
