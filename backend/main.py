@@ -37,6 +37,7 @@ from src.patent_crop_engine import (
     recommend_crops_patent,
     restore_crop_erp_version,
 )
+from src.v3_adie_adapter import enrich_patent_recommendations_v3
 
 from database.database import connect, initialize_database
 from patent_v3.api import app as patent_workflow
@@ -533,7 +534,10 @@ def _india_season(day: date) -> str:
 
 
 @app.post("/api/crops/recommendations")
-def post_farmer_crop_recommendations(payload: FarmerCropRequest) -> dict[str, Any]:
+def post_farmer_crop_recommendations(
+    payload: FarmerCropRequest,
+    engine_version: str | None = Query(default=None),
+) -> dict[str, Any]:
     missing = missing_crop_datasets()
     if missing:
         raise HTTPException(status_code=503, detail=dataset_setup_message(missing))
@@ -545,6 +549,15 @@ def post_farmer_crop_recommendations(payload: FarmerCropRequest) -> dict[str, An
         area_acres=payload.area_acres,
         season=season_auto,
         top_k=5,
+    )
+    result = enrich_patent_recommendations_v3(
+        result,
+        state_name=payload.state_name,
+        district_name=payload.district_name,
+        budget=payload.budget,
+        area_acres=payload.area_acres,
+        season=season_auto,
+        engine_version=engine_version,
     )
     result["location"]["village"] = None
     result["inputs"]["farmer_request"] = payload.model_dump()
@@ -561,6 +574,7 @@ def post_farmer_crop_recommendations(payload: FarmerCropRequest) -> dict[str, An
 @app.post("/api/crops/intelligent-recommend")
 async def post_intelligent_crop_recommendations(
     payload: IntelligentCropRequest,
+    engine_version: str | None = Query(default=None),
     user: dict[str, Any] | None = Depends(current_user),
 ) -> dict[str, Any]:
     missing = missing_crop_datasets()
@@ -638,7 +652,16 @@ async def post_intelligent_crop_recommendations(
             top_k=5,
         )
 
-    return await run_in_threadpool(_run_patent_rec)
+    res_rec = await run_in_threadpool(_run_patent_rec)
+    return enrich_patent_recommendations_v3(
+        res_rec,
+        state_name=payload.state_name,
+        district_name=payload.district_name,
+        budget=payload.budget,
+        area_acres=float(resolved_area_acres or 1.0),
+        season=payload.season or _india_season(datetime.now(ZoneInfo("Asia/Kolkata")).date()),
+        engine_version=engine_version,
+    )
 
 
 @app.get("/api/crops/patent-status")

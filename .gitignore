@@ -58,6 +58,7 @@ lerna-debug.log*
 # Generated reports, audits, plans and tests stay local.
 /reports/
 /tests/
+/scripts/
 /*.md
 !/README.md
 !/backend/README-PATENT-BACKEND.md
