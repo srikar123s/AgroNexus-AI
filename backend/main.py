@@ -549,6 +549,7 @@ def post_farmer_crop_recommendations(
         area_acres=payload.area_acres,
         season=season_auto,
         top_k=5,
+        engine_version=engine_version,
     )
     result = enrich_patent_recommendations_v3(
         result,
@@ -634,6 +635,7 @@ async def post_intelligent_crop_recommendations(
                     top_k=5,
                     db=db,
                     owner=str(user["user_id"]),
+                    engine_version=engine_version,
                 )
         return recommend_crops_patent(
             state_name=payload.state_name,
@@ -650,6 +652,7 @@ async def post_intelligent_crop_recommendations(
             potassium=potassium,
             soil_source=soil_source,
             top_k=5,
+            engine_version=engine_version,
         )
 
     res_rec = await run_in_threadpool(_run_patent_rec)

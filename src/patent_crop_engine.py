@@ -331,6 +331,9 @@ def _predict_prod_index_priors(
     climate: dict,
     hist_crops: dict,
     max_year_exclusive: int | None = None,
+    use_v2_models: bool = True,
+    district_name: str = "",
+    history: dict | None = None,
 ) -> dict[str, tuple[float, str]]:
     """Predict compatible within-crop productivity index [0, 100] from ExtraTreesRegressor (strictly separated from classifier probs)."""
     recommender = get_recommender()
@@ -402,7 +405,27 @@ def _predict_prod_index_priors(
             "crop_id": cid,
         })
 
-    df = pd.DataFrame(feat_rows)[PROD_NUMERIC_FEATURES + PROD_CAT_FEATURES]
+    df_all = pd.DataFrame(feat_rows)
+    if use_v2_models:
+        from .v2_runtime_models import enrich_v2_feature_frame, load_v2_models
+        v2m = load_v2_models()
+        p_full = v2m.get("prod_full")
+        p_cold = v2m.get("prod_cold")
+        if p_full is not None and p_cold is not None:
+            v2_df = enrich_v2_feature_frame(df_all, state_name, district_name, climate, history or {})
+            for idx, row in enumerate(crop_rows):
+                cid = row["crop_id"]
+                has_crop_hist = bool((hist_crops.get(cid) or {}).get("years_grown"))
+                mdl = p_full if has_crop_hist else p_cold
+                z_pred = float(mdl.predict(v2_df.iloc[[idx]][list(mdl.feature_names_in_)])[0])
+                if np.isfinite(z_pred):
+                    src = "v2_extratrees_productivity_full" if has_crop_hist else "v2_extratrees_productivity_coldstart"
+                    priors[cid] = (rel_yield_z_to_index(z_pred), src)
+                else:
+                    priors[cid] = (50.0, "neutral_crop_baseline")
+            return priors
+
+    df = df_all[PROD_NUMERIC_FEATURES + PROD_CAT_FEATURES]
     preds = prod_model.predict(df)
     for row, z_pred in zip(crop_rows, preds):
         cid = row["crop_id"]
@@ -456,8 +479,12 @@ def recommend_crops_patent(
     as_of_year: int | None = None,
     erp_override: engine.ERP | None = None,
     decision_key: str | None = None,
+    engine_version: str | None = None,
 ) -> dict:
     """Execute complete A0 -> A1 -> ML Candidates -> A2 -> A3 ADIE-1 pipeline for crop selection."""
+    import os
+    selected_engine = (engine_version or os.environ.get("AGRONEXUS_ENGINE_VERSION", "v3_adie1")).strip().lower()
+    use_v2_models = selected_engine != "phase1"
     state_clean = (state_name or "").strip()
     district_clean = (district_name or "").strip()
     if not state_clean or not district_clean:
@@ -812,10 +839,14 @@ def recommend_crops_patent(
         shc_override=district_shc,
         climate_override=climate,
         farmer_soil_override=farmer_soil,
+        use_v2_models=use_v2_models,
     )
     raw_candidates = ml_output.get("recommendations", [])
     hist_crops = history.get("crops", {}) if history.get("status") == "available" else {}
-    prod_priors = _predict_prod_index_priors(state_clean, s_key, raw_candidates, climate, hist_crops, as_of_year)
+    prod_priors = _predict_prod_index_priors(
+        state_clean, s_key, raw_candidates, climate, hist_crops, as_of_year,
+        use_v2_models=use_v2_models, district_name=district_clean, history=history,
+    )
     past_cases = _load_crop_cases(db, owner or "", profile)
     ref_core_ctx = tuple((k, dict(query_ctx)[k]) for k in profile["geometry"]["reference"])
 

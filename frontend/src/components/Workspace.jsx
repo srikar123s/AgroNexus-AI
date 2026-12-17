@@ -653,18 +653,56 @@ export function CropFinder({ field, screening, onSetup, onChoose, onPlanting, on
               <h3>{crop.crop}</h3>
               <small className="muted">
                 {crop.confidence} evidence ({crop.confidence_score}/100)
-                {crop.expected_outcome_index != null ? ` · Relative yield outlook: ${crop.expected_outcome_index}/100 (crop baseline 50)` : ''}
+                {crop.expected_outcome_index != null ? ` · Relative productivity index: ${crop.expected_outcome_index}/100 (crop baseline 50, not t/ha)` : ''}
+                {crop.v3_physical_yield?.point_estimate != null ? ` · Est. yield: ${crop.v3_physical_yield.point_estimate} ${crop.v3_physical_yield.unit}` : ''}
+                {crop.v3_physical_yield?.expected_production_for_area != null ? ` · Est. output: ${crop.v3_physical_yield.expected_production_for_area} t` : ''}
                 {!crop.eligible ? ' · Caution: outside key tolerance' : ''}
               </small>
               <p>{crop.explanation.strengths[0] || crop.explanation.climate}</p>
               <details>
-                <summary>Why this crop matches &amp; risks</summary>
+                <summary>Why this crop matches, yield, market &amp; risks</summary>
                 <ul>
                   <li><strong>Soil:</strong> {crop.explanation.soil}</li>
                   <li><strong>Climate:</strong> {crop.explanation.climate}</li>
                   <li><strong>History:</strong> {crop.explanation.historical_performance}</li>
                   <li><strong>Water &amp; irrigation:</strong> {crop.explanation.water_irrigation}</li>
                   <li><strong>Duration:</strong> {crop.explanation.duration}</li>
+                  {crop.v3_physical_yield && (
+                    <li>
+                      <strong>Physical yield ({crop.v3_physical_yield.pathway}):</strong>{' '}
+                      {crop.v3_physical_yield.point_estimate != null
+                        ? `${crop.v3_physical_yield.point_estimate} ${crop.v3_physical_yield.unit}` +
+                          (crop.v3_physical_yield.interval_90 ? ` (90% interval: ${crop.v3_physical_yield.interval_90[0]}–${crop.v3_physical_yield.interval_90[1]})` : '')
+                        : 'Statistical reference only / unavailable'}
+                    </li>
+                  )}
+                  {crop.v3_market_context && (
+                    <li>
+                      <strong>Market reference:</strong>{' '}
+                      {crop.v3_market_context.latest_mandi_median_inr_qtl != null
+                        ? `Mandi median ₹${crop.v3_market_context.latest_mandi_median_inr_qtl}/qtl`
+                        : crop.v3_market_context.latest_farm_harvest_inr_qtl != null
+                          ? `Farm harvest ₹${crop.v3_market_context.latest_farm_harvest_inr_qtl}/qtl`
+                          : 'Current market price unavailable'}
+                    </li>
+                  )}
+                  {crop.v3_financial_feasibility && (
+                    <li>
+                      <strong>Financial feasibility:</strong>{' '}
+                      Unverified for 2026 ({crop.v3_financial_feasibility.restriction})
+                    </li>
+                  )}
+                  {crop.v3_risk_intelligence && (
+                    <li>
+                      <strong>Risk profile ({crop.v3_risk_intelligence.composite_severity}):</strong>{' '}
+                      Climate {crop.v3_risk_intelligence.components?.climate_risk?.severity ?? 'unknown'}, Water {crop.v3_risk_intelligence.components?.water_risk?.severity ?? 'unknown'}, Production {crop.v3_risk_intelligence.components?.production_risk?.severity ?? 'unknown'}, Economic {crop.v3_risk_intelligence.components?.economic_risk?.severity ?? 'unknown'}
+                    </li>
+                  )}
+                  {crop.v3_lifecycle?.classification && crop.v3_lifecycle.classification !== 'annual_or_biennial' && (
+                    <li>
+                      <strong>Lifecycle:</strong> {crop.v3_lifecycle.classification} (establishment {crop.v3_lifecycle.establishment_period_years} yrs; first harvest {crop.v3_lifecycle.first_commercial_harvest})
+                    </li>
+                  )}
                   {crop.explanation.risk_factors.length > 0 && <li><strong>Risks:</strong> {crop.explanation.risk_factors.join(' ')}</li>}
                   {crop.explanation.limitations.length > 0 && <li><strong>Notes:</strong> {crop.explanation.limitations.join(' ')}</li>}
                 </ul>

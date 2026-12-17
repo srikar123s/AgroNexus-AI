@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 import json
+import os
 
 import joblib
 import numpy as np
@@ -85,6 +86,7 @@ class HybridCropRecommender:
         shc_override: dict | None = None,
         climate_override: dict | None = None,
         farmer_soil_override: dict | None = None,
+        use_v2_models: bool = False,
     ) -> dict:
         state_clean = (state_name or "").strip()
         district_clean = (district_name or "").strip()
@@ -228,12 +230,33 @@ class HybridCropRecommender:
 
         feat_df = pd.DataFrame(ml_rows)
         alpha = float(self.manifest.get("hybrid_alpha", 0.65))
-        if has_history and self.full_model is not None:
+        ml_artifact_used = None
+        if use_v2_models:
+            from .v2_runtime_models import enrich_v2_feature_frame, load_v2_models
+            v2m = load_v2_models()
+            v2_df = enrich_v2_feature_frame(feat_df, state_clean, district_clean, climate, history)
+            if has_history and v2m.get("suit_full") is not None:
+                sf = v2m["suit_full"]
+                ml_probs = sf.predict_proba(v2_df[list(sf.feature_names_in_)])[:, 1]
+                ml_mode = "V2_ExtraTreesClassifier_Full"
+                ml_artifact_used = v2m["paths"]["suit_full"]
+            elif v2m.get("suit_cold") is not None:
+                sc = v2m["suit_cold"]
+                ml_probs = sc.predict_proba(v2_df[list(sc.feature_names_in_)])[:, 1]
+                ml_mode = "V2_ExtraTreesClassifier_ColdStart"
+                ml_artifact_used = v2m["paths"]["suit_cold"]
+                alpha = 0.55
+            else:
+                ml_probs = np.full(len(feat_df), np.nan)
+                ml_mode = "AgronomicRuleFallback"
+        elif has_history and self.full_model is not None:
             ml_probs = self.full_model.predict_proba(feat_df[FULL_NUMERIC_FEATURES + CATEGORICAL_FEATURES])[:, 1]
             ml_mode = self.manifest.get("suitability_best_ml", "HistGradientBoostingClassifier")
+            ml_artifact_used = str(MODELS_DIR / "suitability_full_model.joblib")
         elif self.cold_model is not None:
             ml_probs = self.cold_model.predict_proba(feat_df[COLDSTART_NUMERIC_FEATURES + CATEGORICAL_FEATURES])[:, 1]
             ml_mode = self.manifest.get("coldstart_ml", "HistGradientBoostingClassifier(NoLag)")
+            ml_artifact_used = str(MODELS_DIR / "suitability_coldstart_model.joblib")
             alpha = 0.55
         else:
             ml_probs = np.full(len(feat_df), np.nan)
@@ -366,6 +389,7 @@ class HybridCropRecommender:
             "model_info": {
                 "architecture": "Hybrid Agronomic + ML",
                 "ml_model_used": ml_mode,
+                "suitability_artifact": ml_artifact_used,
                 "hybrid_alpha": alpha,
                 "productivity_model": self.manifest.get("productivity_model"),
                 "score_is_probability": False,
