@@ -226,7 +226,7 @@ td { white-space: nowrap; }
   .app-shell { display: block; }
   .sidebar { position: static; height: auto; gap: 13px; padding: 12px 12px 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .sidebar .brand { margin-inline: 2px; }
-  .sidebar nav { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .sidebar nav { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
   .sidebar nav.nav-with-research { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .sidebar nav a { justify-content: center; flex-direction: column; gap: 4px; padding: 6px 3px; min-height: 49px; text-align: center; line-height: 1.15; font-size: .82rem; }
   .sidebar-account { display: none; }

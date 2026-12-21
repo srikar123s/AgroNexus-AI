@@ -207,7 +207,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="AgroNexus AI API",
-    version="3.0.0",
+    version="3.1.0",
     description="Software-only agricultural decision support for crop planning, monitoring, recommendations, and outcome learning.",
     lifespan=lifespan,
 )
@@ -468,7 +468,7 @@ def weather(latitude: float = Query(..., ge=-90, le=90), longitude: float = Quer
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     return {
-        "status": "ok", "service": "AgroNexus AI API", "version": "3.0.0",
+        "status": "ok", "service": "AgroNexus AI API", "version": "3.1.0",
         "software_only": True, "adaptive_engine": "patent-a0-a6",
         "adaptive_mode": "synthetic_research" if PATENT_ENABLED else "not_configured",
         "legacy_adaptive_history": "read_only",

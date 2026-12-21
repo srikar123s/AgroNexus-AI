@@ -108,22 +108,46 @@ class ResearchV3InferenceEngine:
         st_art = _load_joblib(str(self.model_root / "physical_yield/state_research_yield_v3.joblib"))
         ref_stats = _load_json(str(self.model_root / "physical_yield/historical_reference_stats_v3.json"))
 
+        prod_unit_raw = str((ev.get("crop_identity") or {}).get("production_unit") or "Tonnes").strip()
+        unit_low = prod_unit_raw.lower()
+        if "nut" in unit_low:
+            yld_unit = "nuts/ha"
+            exp_unit = "nuts"
+        elif "170" in unit_low and "bale" in unit_low:
+            yld_unit = "bales/ha (170 kg)"
+            exp_unit = "bales (170 kg)"
+        elif "180" in unit_low and "bale" in unit_low:
+            yld_unit = "bales/ha (180 kg)"
+            exp_unit = "bales (180 kg)"
+        elif "bale" in unit_low:
+            yld_unit = "bales/ha"
+            exp_unit = "bales"
+        else:
+            yld_unit = "tonnes/ha"
+            exp_unit = "tonnes"
+
         if crop_k in seas_art["supported_crops"]:
             y_log = float(seas_art["pipeline"].predict(X_df[seas_art["features"]])[0])
             q90 = float(seas_art["conformal_q90"])
             yield_out = {
-                "pathway": "seasonal_district_ml", "unit": "tonnes/ha",
+                "pathway": "seasonal_district_ml", "unit": yld_unit, "expected_production_unit": exp_unit,
                 "point_estimate": round(float(np.expm1(y_log)), 3),
                 "interval_90": [round(float(np.expm1(max(0.0, y_log - q90))), 3), round(float(np.expm1(y_log + q90)), 3)],
             }
         elif crop_k in ann_art["supported_crops"]:
             y_log = float(ann_art["pipeline"].predict(X_df[ann_art["features"]])[0])
-            yield_out = {"pathway": "annual_district_ml", "unit": "tonnes/ha", "point_estimate": round(float(np.expm1(y_log)), 3), "interval_90": None}
+            yield_out = {
+                "pathway": "annual_district_ml", "unit": yld_unit, "expected_production_unit": exp_unit,
+                "point_estimate": round(float(np.expm1(y_log)), 3), "interval_90": None,
+            }
         elif crop_k in st_art["supported_crops"]:
             y_log = float(st_art["pipeline"].predict(X_df[st_art["features"]])[0])
-            yield_out = {"pathway": "state_research_ml_only", "unit": "tonnes/ha", "point_estimate": round(float(np.expm1(y_log)), 3), "interval_90": None}
+            yield_out = {
+                "pathway": "state_research_ml_only", "unit": yld_unit, "expected_production_unit": exp_unit,
+                "point_estimate": round(float(np.expm1(y_log)), 3), "interval_90": None,
+            }
         else:
-            yield_out = {"pathway": "historical_statistical_reference_only", "reference": ref_stats.get(crop_k), "point_estimate": None}
+            yield_out = {"pathway": "historical_statistical_reference_only", "unit": yld_unit, "expected_production_unit": exp_unit, "reference": ref_stats.get(crop_k), "point_estimate": None}
 
         # Financial Research Compatibility (strictly non-operational when 2026 costs are unverified)
         cost_ev = ev["economics_cost"]

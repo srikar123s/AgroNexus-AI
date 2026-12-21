@@ -195,6 +195,10 @@ export default function PlantHealth({ preferredCrop, cultivationId, onDetach, on
             {catalog.crops.map((item) => <option key={item.id} value={item.id} disabled={!item.available}>{item.name}{item.available ? '' : ' · Check unavailable'}</option>)}
           </select>
         </label>
+        <p className="field-help">
+          Currently supported photo-check crops ({catalog.crops.filter((item) => item.available).length}):{' '}
+          {catalog.crops.filter((item) => item.available).map((item) => item.name).join(', ')}.
+        </p>
         {cultivationId && <p className="field-help">The finding will be saved to this planting. The photo itself is processed without being saved.</p>}
         <p className="muted">Take a sharp close-up of the leaf or fruit you want checked. Use daylight and keep the affected part in view.</p>
         <input ref={upload} type="file" accept={photoTypes} hidden onChange={onFile} />

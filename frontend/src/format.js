@@ -5,3 +5,13 @@ const dateFormat = new Intl.DateTimeFormat('en-IN', {
 export function formatDate(value) {
   return dateFormat.format(new Date(value))
 }
+
+export function formatCropName(value) {
+  if (!value) return ''
+  return String(value)
+    .replace(/\s*&\s*/g, ' & ')
+    .replace(/\s*\(\s*/g, ' (')
+    .replace(/\s*\)\s*/g, ') ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}

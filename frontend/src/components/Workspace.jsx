@@ -4,7 +4,7 @@ import {
   ChevronRight, CloudSun, LocateFixed, MapPin, Plus, Sprout, Wind,
 } from 'lucide-react'
 import { api } from '../api'
-import { formatDate } from '../format'
+import { formatCropName, formatDate } from '../format'
 
 const HECTARES_PER_ACRE = 0.40468564224
 const amount = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 })
@@ -650,12 +650,12 @@ export function CropFinder({ field, screening, onSetup, onChoose, onPlanting, on
                 <span className="panel-icon"><Sprout size={23} /></span>
                 {crop.rank && <span className="crop-rank">Rank {crop.rank} · {amount.format(crop.final_score)}/100</span>}
               </div>
-              <h3>{crop.crop}</h3>
+              <h3>{formatCropName(crop.crop)}</h3>
               <small className="muted">
                 {crop.confidence} evidence ({crop.confidence_score}/100)
                 {crop.expected_outcome_index != null ? ` · Relative productivity index: ${crop.expected_outcome_index}/100 (crop baseline 50, not t/ha)` : ''}
                 {crop.v3_physical_yield?.point_estimate != null ? ` · Est. yield: ${crop.v3_physical_yield.point_estimate} ${crop.v3_physical_yield.unit}` : ''}
-                {crop.v3_physical_yield?.expected_production_for_area != null ? ` · Est. output: ${crop.v3_physical_yield.expected_production_for_area} t` : ''}
+                {crop.v3_physical_yield?.expected_production_for_area != null ? ` · Est. output: ${crop.v3_physical_yield.expected_production_for_area} ${crop.v3_physical_yield.expected_production_unit || 'tonnes'}` : ''}
                 {!crop.eligible ? ' · Caution: outside key tolerance' : ''}
               </small>
               <p>{crop.explanation.strengths[0] || crop.explanation.climate}</p>
@@ -707,7 +707,7 @@ export function CropFinder({ field, screening, onSetup, onChoose, onPlanting, on
                   {crop.explanation.limitations.length > 0 && <li><strong>Notes:</strong> {crop.explanation.limitations.join(' ')}</li>}
                 </ul>
               </details>
-              <button className="btn btn-secondary" type="button" onClick={() => onChoose(crop.crop, decisionBatchId)}>Choose {crop.crop} <ArrowRight size={16} /></button>
+              <button className="btn btn-secondary" type="button" onClick={() => onChoose(crop.crop, decisionBatchId)}>Choose {formatCropName(crop.crop)} <ArrowRight size={16} /></button>
             </article>
           ))}
         </div>

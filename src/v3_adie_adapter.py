@@ -58,6 +58,7 @@ def enrich_patent_recommendations_v3(
     v3_engine = _get_v3_engine()
     v3_repo = _get_v3_repo()
     area_ha = float(area_acres) * ACRES_TO_HECTARES
+    erp_suppressed = list((base_result.get("patent_framework") or {}).get("suppressed_attributes") or [])
 
     enriched_recs = []
     for rec in base_result.get("recommendations", []):
@@ -116,6 +117,7 @@ def enrich_patent_recommendations_v3(
                     *(ev.get("soil", {}).get("restrictions") or []),
                     *(ev.get("water_and_irrigation", {}).get("restrictions") or []),
                     fin.get("restriction"),
+                    *([f"erp_withheld:{a}" for a in erp_suppressed] if erp_suppressed else []),
                 ],
             }
         except Exception as exc:

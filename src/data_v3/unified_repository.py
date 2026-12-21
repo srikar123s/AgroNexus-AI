@@ -314,12 +314,24 @@ class UnifiedV3EvidenceRepository:
 
         gw_d = _load_parquet(str(self.v2_root / "water/groundwater_district_2025.parquet"))
         gw_match = gw_d
-        if state_k and "state_key" in gw_d.columns:
-            gw_match = gw_match[gw_match["state_key"] == state_k]
-        if district_k and "district_key" in gw_match.columns:
-            dm = gw_match[gw_match["district_key"] == district_k]
-            gw_match = dm if not dm.empty else gw_match.iloc[0:0]
+        gw_note = None
+        if district_k and "district_key" in gw_d.columns:
+            by_state_dist = gw_d[(gw_d["state_key"] == state_k) & (gw_d["district_key"] == district_k)] if state_k else gw_d.iloc[0:0]
+            if not by_state_dist.empty:
+                gw_match = by_state_dist
+            else:
+                # Fallback to unique district_key match when CGWB PDF extraction had empty/misaligned state_key
+                by_dist = gw_d[gw_d["district_key"] == district_k]
+                if len(by_dist) == 1:
+                    gw_match = by_dist
+                    gw_note = f"Matched CGWB 2025 by unique district_key ({district_k}); source state_key='{by_dist.iloc[0].get('state_key')}'"
+                else:
+                    gw_match = gw_d.iloc[0:0]
+        else:
+            gw_match = gw_d.iloc[0:0]
         gw_info = gw_match.iloc[0].to_dict() if not gw_match.empty else None
+        if gw_info is not None and gw_note:
+            gw_info["_geo_match_note"] = gw_note
 
         return {
             "value": {"crop_water_params": cwr_dict, "groundwater_2025": gw_info},

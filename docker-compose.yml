@@ -1,0 +1,31 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: agronexus-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      AUTH_MODE: required
+      RESEARCH_LAB_ENABLED: "false"
+      AGRONEXUS_ENGINE_VERSION: v3_adie1
+      DATABASE_URL: sqlite:////app/persistent/agronexus.db
+    volumes:
+      - agronexus_db:/app/persistent
+      - ./models:/app/models:ro
+      - ./data/processed_v2:/app/data/processed_v2:ro
+      - ./data/processed_v3:/app/data/processed_v3:ro
+      - ./PHYSICAL_YIELD_TRAINING_DATASET_V2.parquet:/app/PHYSICAL_YIELD_TRAINING_DATASET_V2.parquet:ro
+      - ./FINANCIAL_READINESS_VERIFIED.csv:/app/FINANCIAL_READINESS_VERIFIED.csv:ro
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: "2.0"
+
+volumes:
+  agronexus_db:

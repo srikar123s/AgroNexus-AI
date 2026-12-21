@@ -337,7 +337,7 @@ def test_fastapi_endpoints(tmp_path: Path, monkeypatch):
 
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json()["version"] == "3.0.0"
+    assert r_health.json()["version"] == "3.1.0"
     assert r_health.json()["adaptive_engine"] == "patent-a0-a6"
 
     # Retired V2 write/config/benchmark endpoints cleanly return 410 Gone
