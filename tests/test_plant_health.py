@@ -64,7 +64,11 @@ def test_photo_decoder_and_result_handling(monkeypatch, tmp_path):
     pixels.save(photo, format="PNG")
     result = plant_health.check_photo("tomato", photo.getvalue())
     assert calls == [((160, 180), (20, 102, 43))]
-    assert result == {
-        "crop": "tomato", "status": "possible_problem", "findings": [{"name": "Leaf Mold", "score": 0.72}],
-    }
+    assert result["crop"] == "tomato"
+    assert result["status"] == "possible_problem"
+    assert result["findings"] == [{"name": "Leaf Mold", "score": 0.72}]
+    assert result["model_file"] == "tomato.pt"
+    assert result["task"] == "detect"
+    assert "quality" in result
+    assert result["severity"]["severity_level"] == "insufficient_evidence"
     assert plant_health._findings(None, {}) == {"status": "unclear", "findings": []}

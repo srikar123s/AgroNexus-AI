@@ -50,6 +50,80 @@ function formatSoilSummary(soil) {
   return parts.join(' · ') || 'Saved soil record'
 }
 
+function AgroSLMAssistant({ cultivationId }) {
+  const [question, setQuestion] = useState('')
+  const [language, setLanguage] = useState('en')
+  const [asking, setAsking] = useState(false)
+  const [reply, setReply] = useState(null)
+  const [err, setErr] = useState('')
+
+  async function onAsk(event) {
+    event.preventDefault()
+    if (!question.trim() || asking) return
+    setAsking(true)
+    setErr('')
+    try {
+      setReply(await api.askAssistant({
+        question: question.trim(),
+        language,
+        cultivation_id: cultivationId || null,
+      }))
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setAsking(false)
+    }
+  }
+
+  return (
+    <section className="panel form-stack" aria-label="Agro-SLM contextual assistant">
+      <div className="panel-title">
+        <span className="panel-icon"><Sprout size={19} aria-hidden="true" /></span>
+        <h2>Ask Agro-SLM assistant</h2>
+      </div>
+      <p className="muted">Get cited, evidence-grounded answers on irrigation, fertilizers, crop health, risks, and costs. Never fabricates dosages or auto-creates tasks.</p>
+      <form className="form-stack" onSubmit={onAsk}>
+        <div className="form-grid">
+          <label>Your question
+            <input
+              type="text"
+              minLength={2}
+              maxLength={1000}
+              required
+              placeholder="e.g. What is the irrigation advice and fertilizer price?"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              disabled={asking}
+            />
+          </label>
+          <label>Language
+            <select value={language} onChange={(e) => setLanguage(e.target.value)} disabled={asking}>
+              <option value="en">English</option>
+              <option value="te">తెలుగు (Telugu)</option>
+              <option value="hi">हिन्दी (Hindi)</option>
+              <option value="ta">தமிழ் (Tamil)</option>
+            </select>
+          </label>
+        </div>
+        <div className="form-actions">
+          <button className="btn btn-secondary" type="submit" disabled={asking}>
+            {asking ? 'Consulting agents…' : 'Ask assistant'} <ArrowRight size={16} />
+          </button>
+        </div>
+      </form>
+      {err && <p className="notice notice-error" role="alert">{err}</p>}
+      {reply && (
+        <div className="notice" role="status">
+          <p style={{ whiteSpace: 'pre-wrap' }}>{reply.slm_response?.answer}</p>
+          <small className="field-help">
+            Agents: {(reply.agents_consulted || []).join(' → ')} · Backend: {reply.slm_response?.backend_used}
+          </small>
+        </div>
+      )}
+    </section>
+  )
+}
+
 export default function FieldAdvisor({ field, initialDraft, onClearDraft, onAddField, onCheckPhoto, onOpenCrop, onOpenActivity }) {
   const [focus, setFocus] = useState(initialDraft?.focus || 'crop_protection')
   const [overview, setOverview] = useState(null)
@@ -238,6 +312,7 @@ export default function FieldAdvisor({ field, initialDraft, onClearDraft, onAddF
       {loading && <p className="panel loading" role="status">Checking your field details…</p>}
 
       {overview && !loading && <>
+        <AgroSLMAssistant cultivationId={overview?.active_crop?.id || null} />
         <section className="panel form-stack">
           <div className="panel-title">
             <span className="panel-icon"><Compass size={19} aria-hidden="true" /></span>

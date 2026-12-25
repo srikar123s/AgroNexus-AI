@@ -955,6 +955,224 @@ def record_crop_care_followup(cultivation_id: str, decision_id: str, payload: Cr
     )
 
 
+def _compute_precision_advisory_for_cultivation(
+    cultivation_id: str,
+    owner: str,
+    *,
+    decision_date_str: str | None = None,
+    soil_test_unit: str = "kg/ha",
+) -> dict[str, Any]:
+    from src.data_v3.precision_advisory import build_cultivation_precision_advisory
+    from src.data_v2.weather.weather_inference import get_crop_weather_evidence
+
+    with closing(connect()) as db:
+        row = db.execute(
+            """SELECT c.cultivation_id, c.field_id, c.crop_id, c.crop_name, c.start_date,
+                      f.area_hectares, fa.farm_id, fa.state_name, fa.district_name
+               FROM cultivations c
+               JOIN fields f ON f.field_id = c.field_id
+               JOIN farms fa ON fa.farm_id = f.farm_id
+               WHERE c.cultivation_id = ? AND fa.owner_id = ?""",
+            (cultivation_id, owner),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Cultivation not found.")
+
+        soil_row = db.execute(
+            """SELECT ph, nitrogen, phosphorus, potassium, source, created_at
+               FROM soil_tests
+               WHERE farm_id = ? AND (owner_id = ? OR owner_id IS NULL)
+               ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+            (row["farm_id"], owner),
+        ).fetchone()
+
+        dt = date.fromisoformat(decision_date_str) if decision_date_str else date.today()
+        overdue_row = db.execute(
+            """SELECT COUNT(*) AS cnt
+               FROM cultivation_tasks t
+               LEFT JOIN cultivation_events e
+                 ON t.cultivation_id = e.cultivation_id AND t.task_id = e.task_id AND e.kind = 'task'
+               WHERE t.cultivation_id = ? AND e.event_id IS NULL AND t.latest_date < ?""",
+            (cultivation_id, dt.isoformat()),
+        ).fetchone()
+
+    area_acres = (float(row["area_hectares"]) / 0.40468564224) if row["area_hectares"] else 1.0
+    start_dt = date.fromisoformat(str(row["start_date"])[:10]) if row["start_date"] else None
+    state_name = row["state_name"] or ""
+    district_name = row["district_name"] or ""
+
+    # Best-effort weather/ET0 lookup (graceful offline fallback)
+    et0_7d = precip_7d = tmax_7d = tmin_7d = None
+    wx_source = None
+    try:
+        wx = get_crop_weather_evidence(
+            state=state_name,
+            district=district_name,
+            crop_id=row["crop_id"],
+            decision_date=dt,
+        )
+        stf = wx.get("short_term_forecast") or {}
+        et0_7d = stf.get("cumulative_et0_mm")
+        precip_7d = stf.get("cumulative_precipitation_mm")
+        tmax_7d = stf.get("max_temp_c") or stf.get("tmax_c")
+        tmin_7d = stf.get("min_temp_c") or stf.get("tmin_c")
+        wx_source = wx.get("weather_source")
+    except Exception:
+        pass
+
+    return build_cultivation_precision_advisory(
+        cultivation_id=cultivation_id,
+        crop_name_or_id=row["crop_name"],
+        state_name=state_name,
+        district_name=district_name,
+        area_acres=area_acres,
+        planting_start=start_dt,
+        decision_date=dt,
+        plot_soil_test=dict(soil_row) if soil_row else None,
+        et0_7d_mm=et0_7d,
+        precip_7d_mm=precip_7d,
+        tmax_7d_c=tmax_7d,
+        tmin_7d_c=tmin_7d,
+        weather_source=wx_source,
+        overdue_tasks_count=int(overdue_row["cnt"]) if overdue_row else 0,
+        soil_test_unit=soil_test_unit,
+    )
+
+
+@app.get("/api/cultivations/{cultivation_id}/precision-advisory")
+def get_cultivation_precision_advisory(
+    cultivation_id: str,
+    decision_date: str | None = Query(default=None),
+    soil_test_unit: str = Query(default="kg/ha", max_length=32),
+    owner: str = Depends(cultivation_owner),
+) -> dict[str, Any]:
+    if decision_date is not None:
+        try:
+            date.fromisoformat(decision_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="decision_date must be YYYY-MM-DD.") from exc
+    return _compute_precision_advisory_for_cultivation(
+        cultivation_id,
+        owner,
+        decision_date_str=decision_date,
+        soil_test_unit=soil_test_unit,
+    )
+
+
+@app.post("/api/cultivations/{cultivation_id}/precision-tasks/sync")
+def sync_cultivation_precision_tasks(
+    cultivation_id: str,
+    owner: str = Depends(cultivation_owner),
+) -> dict[str, Any]:
+    advisory = _compute_precision_advisory_for_cultivation(cultivation_id, owner)
+    candidates = advisory.get("recommended_tasks") or []
+    added: list[dict[str, Any]] = []
+    skipped = 0
+
+    with closing(connect()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = {
+            r["task_id"]
+            for r in db.execute(
+                "SELECT task_id FROM cultivation_tasks WHERE cultivation_id = ?",
+                (cultivation_id,),
+            ).fetchall()
+        }
+        max_pos_row = db.execute(
+            "SELECT COALESCE(MAX(position), 0) AS m FROM cultivation_tasks WHERE cultivation_id = ?",
+            (cultivation_id,),
+        ).fetchone()
+        next_pos = int(max_pos_row["m"]) + 1 if max_pos_row else 1
+
+        for task in candidates:
+            tid = task["task_id"]
+            if tid in existing:
+                skipped += 1
+                continue
+            db.execute(
+                """INSERT INTO cultivation_tasks
+                   (cultivation_id, task_id, stage, label, earliest_date, latest_date, position)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    cultivation_id,
+                    tid,
+                    task["stage"],
+                    task["label"],
+                    task["earliest_date"],
+                    task["latest_date"],
+                    next_pos,
+                ),
+            )
+            existing.add(tid)
+            added.append(task)
+            next_pos += 1
+        db.commit()
+
+    return {
+        "cultivation_id": cultivation_id,
+        "added_count": len(added),
+        "skipped_existing_count": skipped,
+        "added_tasks": added,
+    }
+
+
+class AssistantAskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=2, max_length=1000)
+    language: Literal["en", "te", "hi", "ta"] = "en"
+    cultivation_id: str | None = Field(default=None, max_length=100)
+
+
+@app.get("/api/assistant/status")
+def assistant_status() -> dict[str, Any]:
+    from src.agro_agents import AGENT_CONTRACTS, get_shared_rag, get_shared_slm
+
+    return {
+        "slm": get_shared_slm().runtime_status(),
+        "rag_documents_indexed": len(get_shared_rag().documents),
+        "agents_count": len(AGENT_CONTRACTS),
+        "agents": AGENT_CONTRACTS,
+    }
+
+
+@app.post("/api/assistant/ask")
+def assistant_ask(
+    payload: AssistantAskRequest,
+    owner: str = Depends(cultivation_owner),
+) -> dict[str, Any]:
+    from src.agro_agents import MasterOrchestratorAgent
+
+    owner_ctx: dict[str, Any] = {}
+    if payload.cultivation_id:
+        with closing(connect()) as db:
+            row = db.execute(
+                """SELECT c.cultivation_id, c.crop_id, c.crop_name, fa.state_name, fa.district_name
+                   FROM cultivations c
+                   JOIN fields f ON f.field_id = c.field_id
+                   JOIN farms fa ON fa.farm_id = f.farm_id
+                   WHERE c.cultivation_id = ? AND fa.owner_id = ?""",
+                (payload.cultivation_id, owner),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Cultivation not found.")
+        owner_ctx = {
+            "cultivation_id": row["cultivation_id"],
+            "crop_id": row["crop_id"],
+            "crop_name": row["crop_name"],
+            "state_name": row["state_name"],
+            "district_name": row["district_name"],
+            "precision_advisory": _compute_precision_advisory_for_cultivation(payload.cultivation_id, owner),
+        }
+
+    orchestrator = MasterOrchestratorAgent()
+    return orchestrator.handle_query(
+        question=payload.question,
+        language=payload.language,
+        owner_context=owner_ctx,
+    )
+
+
 @app.get("/api/crop-care/activity")
 def get_crop_care_activity(owner: str = Depends(cultivation_owner)) -> dict:
     return cultivation_operation(crop_care.get_activity, owner=owner)

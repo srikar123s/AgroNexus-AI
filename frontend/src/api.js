@@ -121,6 +121,12 @@ export const api = {
   getActiveCultivation: (fieldId) =>
     request(`/api/fields/${encodeURIComponent(fieldId)}/active-cultivation`),
   getCultivationPlan: (id) => request(`/api/cultivations/${encodeURIComponent(id)}/plan`),
+  getPrecisionAdvisory: (id) => request(`/api/cultivations/${encodeURIComponent(id)}/precision-advisory`),
+  syncPrecisionTasks: (id) =>
+    request(`/api/cultivations/${encodeURIComponent(id)}/precision-tasks/sync`, { method: 'POST' }),
+  getAssistantStatus: () => request('/api/assistant/status'),
+  askAssistant: (data) =>
+    request('/api/assistant/ask', { method: 'POST', body: JSON.stringify(data) }),
   startCultivation: (data, key) =>
     request('/api/cultivations', {
       method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data),

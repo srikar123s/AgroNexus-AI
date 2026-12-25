@@ -703,6 +703,24 @@ export function CropFinder({ field, screening, onSetup, onChoose, onPlanting, on
                       <strong>Lifecycle:</strong> {crop.v3_lifecycle.classification} (establishment {crop.v3_lifecycle.establishment_period_years} yrs; first harvest {crop.v3_lifecycle.first_commercial_harvest})
                     </li>
                   )}
+                  {crop.v3_water_assessment && (
+                    <li>
+                      <strong>Pre-planting water assessment:</strong>{' '}
+                      {crop.v3_water_assessment.supported_fao56_kc
+                        ? `FAO-56 Kc (mid): ${crop.v3_water_assessment.kc_mid}`
+                        : 'FAO-56 Kc unavailable'}
+                      {crop.v3_water_assessment.total_duration_days ? ` · Duration ~${crop.v3_water_assessment.total_duration_days} days` : ''}
+                      {crop.v3_water_assessment.groundwater_extraction_pct != null ? ` · District groundwater: ${crop.v3_water_assessment.groundwater_category} (${crop.v3_water_assessment.groundwater_extraction_pct}%)` : ''}
+                      {' · Plot irrigation: unknown'}
+                    </li>
+                  )}
+                  {crop.v3_nutrient_considerations?.crop_ph_range && (
+                    <li>
+                      <strong>Soil pH preference:</strong>{' '}
+                      {crop.v3_nutrient_considerations.crop_ph_range[0]}–{crop.v3_nutrient_considerations.crop_ph_range[1]}
+                      {crop.v3_nutrient_considerations.salinity_ece_threshold_ds_m != null ? ` · Salinity threshold: ${crop.v3_nutrient_considerations.salinity_ece_threshold_ds_m} dS/m` : ''}
+                    </li>
+                  )}
                   {crop.explanation.risk_factors.length > 0 && <li><strong>Risks:</strong> {crop.explanation.risk_factors.join(' ')}</li>}
                   {crop.explanation.limitations.length > 0 && <li><strong>Notes:</strong> {crop.explanation.limitations.join(' ')}</li>}
                 </ul>

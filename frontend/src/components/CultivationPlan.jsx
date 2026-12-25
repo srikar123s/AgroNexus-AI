@@ -101,6 +101,125 @@ function DiaryEntry({ plan, onSave, busy }) {
   )
 }
 
+function PrecisionAdvisoryPanel({ plan, onTasksSynced }) {
+  const [advisory, setAdvisory] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [syncMsg, setSyncMsg] = useState('')
+  const [advError, setAdvError] = useState('')
+
+  useEffect(() => {
+    if (!plan?.id || plan.status !== 'active') {
+      setAdvisory(null)
+      return
+    }
+    let current = true
+    setLoading(true)
+    setAdvError('')
+    api.getPrecisionAdvisory(plan.id).then((data) => {
+      if (current) setAdvisory(data)
+    }).catch((err) => {
+      if (current) setAdvError(err.message)
+    }).finally(() => {
+      if (current) setLoading(false)
+    })
+    return () => { current = false }
+  }, [plan?.id, plan?.status])
+
+  if (!plan || plan.status !== 'active') return null
+
+  async function syncTasks() {
+    if (syncing) return
+    setSyncing(true)
+    setSyncMsg('')
+    setAdvError('')
+    try {
+      const res = await api.syncPrecisionTasks(plan.id)
+      setSyncMsg(
+        res.added_count > 0
+          ? `Added ${res.added_count} advisory task(s) to Tasks (${res.skipped_existing_count} already present).`
+          : 'All recommended advisory tasks are already in your Tasks list.',
+      )
+      if (onTasksSynced) await onTasksSynced()
+    } catch (err) {
+      setAdvError(err.message)
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  const irr = advisory?.irrigation
+  const fert = advisory?.fertilizer
+  const risk = advisory?.risk_assessment
+  const dem = irr?.crop_water_demand
+
+  return (
+    <section className="panel form-stack" aria-label="Precision crop advisory">
+      <div className="panel-title">
+        <span className="panel-icon"><Sprout size={19} /></span>
+        <h2>Precision advisory (irrigation, nutrients &amp; risks)</h2>
+      </div>
+      {loading && <p className="muted" role="status">Loading crop-stage water, nutrient, and risk guidance…</p>}
+      {advError && <p className="notice notice-error" role="alert">{advError}</p>}
+      {advisory && (
+        <>
+          <div className="form-grid">
+            <div>
+              <strong>Growth stage</strong>
+              <p className="muted">
+                {String(irr?.growth_stage?.estimated_growth_stage || 'unknown').replaceAll('_', ' ')}
+                {irr?.growth_stage?.days_after_planting != null ? ` (day ${irr.growth_stage.days_after_planting})` : ''}
+                {irr?.growth_stage?.crop_coefficient_kc != null ? ` · Kc ${irr.growth_stage.crop_coefficient_kc}` : ''}
+              </p>
+            </div>
+            <div>
+              <strong>Irrigation (7-day estimate)</strong>
+              <p className="muted">
+                {dem?.etc_mm != null
+                  ? `ETc ${dem.etc_mm} mm (${dem.etc_m3_for_area} m³ / ${Number(dem.etc_litres_for_area).toLocaleString('en-IN')} L)`
+                  : 'ETc unavailable (missing ET0 or Kc)'}
+                {dem?.net_irrigation_requirement_mm != null ? ` · Net deficit: ${dem.net_irrigation_requirement_mm} mm` : ''}
+              </p>
+              <small className="field-help">{irr?.advice_summary}</small>
+            </div>
+            <div>
+              <strong>Nutrient &amp; soil status (Level {fert?.recommendation_level ?? 4})</strong>
+              <p className="muted">
+                {fert?.product_estimate
+                  ? `Urea ${fert.product_estimate.commercial_product_kg_for_area.urea_46pct_N} kg · DAP ${fert.product_estimate.commercial_product_kg_for_area.dap_18N_46P2O5} kg · MOP ${fert.product_estimate.commercial_product_kg_for_area.mop_60pct_K2O} kg`
+                  : 'Plot soil test needed for tailored nutrient plan'}
+              </p>
+              {fert?.estimated_fertilizer_cost?.available && (
+                <small className="field-help">
+                  Est. fertilizer input cost: ₹{Number(fert.estimated_fertilizer_cost.estimated_nutrient_management_inr_for_area).toLocaleString('en-IN')} (official MRP/NBS; not total cultivation cost).
+                </small>
+              )}
+              <small className="field-help">pH status: {String(fert?.soil_evidence?.ph_status || 'unknown').replaceAll('_', ' ')}</small>
+            </div>
+            <div>
+              <strong>Cultivation risks ({risk?.overall_severity || 'low'})</strong>
+              <p className="muted">
+                {risk?.risks?.length
+                  ? risk.risks.slice(0, 3).map((r) => `${r.risk_type.replaceAll('_', ' ')} (${r.severity})`).join(' · ')
+                  : 'No active high/moderate indicator flags.'}
+              </p>
+            </div>
+          </div>
+          <div className="form-actions">
+            <button className="btn btn-secondary" type="button" disabled={syncing} onClick={syncTasks}>
+              <Plus size={16} /> {syncing ? 'Syncing tasks…' : 'Sync advisory tasks'}
+            </button>
+            {syncMsg && <span className="notice-success" role="status"><Check size={16} /> {syncMsg}</span>}
+          </div>
+          <small className="field-help">
+            Indicator-based guidance only (not guaranteed yield, calibrated failure probability, or a bulk prescription without local KVK verification).
+          </small>
+        </>
+      )}
+    </section>
+  )
+}
+
 function HarvestFeedback({ plan, field, busy, onRecordHarvest }) {
   const defaultArea = field?.area_hectares ? String(Number((field.area_hectares / 0.40468564224).toFixed(2))) : '1.0'
   const [area, setArea] = useState(defaultArea)
@@ -428,6 +547,10 @@ export default function CultivationPlan({ field, preferredSection, selectedCrop,
             {section !== 'diary' && <button className="btn btn-secondary" type="button" onClick={() => setSection('diary')}>Add a field note</button>}
           </div>}
         </section>
+        <PrecisionAdvisoryPanel plan={plan} onTasksSynced={async () => {
+          const updated = await api.getCultivationPlan(plan.id)
+          display(updated)
+        }} />
         <div className="section-selector" role="group" aria-label="My crop sections">
           {sections.map(({ id, title, icon: Icon }) => (
             <button key={id} type="button" aria-pressed={section === id} onClick={() => setSection(id)}><Icon size={17} /> {title}</button>

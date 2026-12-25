@@ -88,6 +88,16 @@ def enrich_patent_recommendations_v3(
             fin = prof["financial_research_compatibility"]
             risk = prof["agricultural_risk"]
 
+            try:
+                from src.data_v3.precision_advisory.advisory_orchestrator import build_pre_planting_precision_summary
+                pa_sum = build_pre_planting_precision_summary(
+                    crop_id=crop_id,
+                    state_name=state_name,
+                    district_name=district_name,
+                )
+            except Exception:
+                pa_sum = {}
+
             rec_v3 = {
                 **rec,
                 "engine_version": "v3_adie1",
@@ -113,6 +123,8 @@ def enrich_patent_recommendations_v3(
                 },
                 "v3_risk_intelligence": risk,
                 "v3_lifecycle": ev.get("lifecycle", {}).get("value", {}),
+                "v3_water_assessment": pa_sum.get("water_assessment"),
+                "v3_nutrient_considerations": pa_sum.get("nutrient_considerations"),
                 "missing_or_restricted_evidence": [
                     *(ev.get("soil", {}).get("restrictions") or []),
                     *(ev.get("water_and_irrigation", {}).get("restrictions") or []),

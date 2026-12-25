@@ -228,8 +228,26 @@ export default function PlantHealth({ preferredCrop, cultivationId, onDetach, on
       </form>}
       {copy && <section ref={resultPanel} tabIndex={-1} className="panel form-stack plant-photo-form" aria-label="Photo check result">
         <div className="panel-title"><span className="panel-icon"><Leaf size={19} /></span><h2>{copy[0]}</h2></div>
+        {result.quality?.low_quality_warning && (
+          <p className="notice notice-caution" role="status">{result.quality.low_quality_warning}</p>
+        )}
         {result.findings.length > 0 && <ul className="plant-findings">{result.findings.map(({ name }) => <li key={name}>{name}</li>)}</ul>}
         <p>{copy[1]}</p>
+        {result.severity && (
+          <div className="notice">
+            <p>
+              <strong>Severity assessment:</strong>{' '}
+              {String(result.severity.severity_level).replaceAll('_', ' ')}
+              {result.severity.estimated_visible_affected_pct != null
+                ? ` (${result.severity.estimated_visible_affected_pct}% visible leaf area)`
+                : ''}
+            </p>
+            <small className="field-help">{result.severity.confidence_or_uncertainty}</small>
+            {result.severity.management_guidance && (
+              <p className="muted" style={{ marginTop: 6 }}><strong>Suggested next step:</strong> {result.severity.management_guidance}</p>
+            )}
+          </div>
+        )}
         <div className="form-actions">
           {onOpenAdvisor && (
             <button className="btn btn-primary" type="button" onClick={() => onOpenAdvisor(result)}>

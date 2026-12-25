@@ -11,10 +11,13 @@ from functools import lru_cache
 from pathlib import Path
 from threading import BoundedSemaphore
 
+from ml.disease_severity import assess_disease_severity
+
 LOGGER = logging.getLogger(__name__)
 MAX_PHOTO_BYTES = 12 * 1024 * 1024
 MAX_PHOTO_PIXELS = 32_000_000
 DETECTION_THRESHOLD = 0.50
+MIN_LAPLACIAN_VARIANCE = 15.0
 
 MODELS = {
     "banana": ("Banana", "bananna.pt", "detect"),
@@ -132,7 +135,34 @@ def check_photo(crop: str, raw: bytes) -> dict:
         with image:
             model = _load_model(path, MODELS[crop][2], path.stat().st_mtime_ns)
             result = model.predict(image, device="cpu", imgsz=640, conf=DETECTION_THRESHOLD, verbose=False)[0]
-        return {"crop": crop, **_findings(result.boxes, result.names)}
+            blur_score = None
+            try:
+                import cv2
+                import numpy as np
+                gray = cv2.cvtColor(np.array(image.resize((512, 512))), cv2.COLOR_RGB2GRAY)
+                blur_score = round(float(cv2.Laplacian(gray, cv2.CV_64F).var()), 1)
+            except Exception:
+                blur_score = None
+        parsed = _findings(result.boxes, result.names)
+        severity = assess_disease_severity(
+            crop=crop,
+            status=parsed["status"],
+            findings=parsed["findings"],
+            task=MODELS[crop][2],
+        )
+        quality_note = (
+            "Photo appears blurry; retake a sharp daylight close-up for more reliable screening."
+            if (blur_score is not None and blur_score < MIN_LAPLACIAN_VARIANCE)
+            else None
+        )
+        return {
+            "crop": crop,
+            "task": MODELS[crop][2],
+            "model_file": MODELS[crop][1],
+            "quality": {"sharpness_laplacian_var": blur_score, "low_quality_warning": quality_note},
+            "severity": severity,
+            **parsed,
+        }
     except InvalidPhoto:
         raise
     except Exception as exc:
